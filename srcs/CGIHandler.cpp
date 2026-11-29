@@ -256,7 +256,10 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
         return (DONE);
     }
 
-    if (!isFile(scriptPath))
+    // Extension locations dispatch a URI to an executable; the URI need not
+    // name a file. Prefix locations still require an actual script.
+    const bool extensionRoute = !loc.getPath().empty() && loc.getPath()[0] == '.';
+    if (!extensionRoute && !isFile(scriptPath))
     {
         buildError(res, 404);
         return (DONE);
@@ -270,7 +273,8 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
         return (DONE);
     }
 
-    bool launched = launch(scriptPath, interpreter, req);
+    const std::string scriptName = extensionRoute ? "" : req.path;
+    bool launched = launch(scriptPath, interpreter, req, scriptName);
     if (!launched)
     {
         buildError(res, 500);
@@ -367,7 +371,7 @@ bool CGIHandler::isScript(const std::string &filePath,
 
 char **CGIHandler::buildEnv(const std::string &interpreter,
                             const std::string &scriptPath,
-                            const Request &req)
+                            const Request &req, const std::string &scriptName)
 {
     (void)interpreter;
 
@@ -375,21 +379,20 @@ char **CGIHandler::buildEnv(const std::string &interpreter,
     _envStore.push_back("GATEWAY_INTERFACE=CGI/1.1");
     _envStore.push_back("SERVER_SOFTWARE=webserv/1.0");
     _envStore.push_back("SERVER_PROTOCOL=" + req.version);
-    _envStore.push_back("SERVER_PORT=");
+    std::ostringstream port;
+    port << req.getServerConfig().getPort();
+    _envStore.push_back("SERVER_PORT=" + port.str());
     _envStore.push_back("REQUEST_METHOD=" + req.method);
     _envStore.push_back("QUERY_STRING=" + req.query);
     _envStore.push_back("REQUEST_URI=" + req.path
                         + (req.query.empty() ? "" : "?" + req.query));
     _envStore.push_back("PATH_INFO=" + req.path);
-    _envStore.push_back("SCRIPT_NAME=" + req.path);
+    _envStore.push_back("SCRIPT_NAME=" + scriptName);
     _envStore.push_back("SCRIPT_FILENAME=" + scriptPath);
 
-    if (!req.body.empty())
-    {
-        std::ostringstream len;
-        len << req.body.size();
-        _envStore.push_back("CONTENT_LENGTH=" + len.str());
-    }
+    std::ostringstream len;
+    len << req.body.size();
+    _envStore.push_back("CONTENT_LENGTH=" + len.str());
     std::string ctype = req.getHeader("content-type");
     if (!ctype.empty())
         _envStore.push_back("CONTENT_TYPE=" + ctype);
@@ -398,7 +401,8 @@ char **CGIHandler::buildEnv(const std::string &interpreter,
          it != req.headers.end(); ++it)
     {
         const std::string name = toLowerCopy(it->first);
-        if (name == "content-length" || name == "content-type")
+        if (name == "content-length" || name == "content-type"
+            || name == "transfer-encoding")
             continue;
         std::string environmentName = "HTTP_";
         for (size_t i = 0; i < name.size(); ++i)
@@ -425,7 +429,8 @@ void CGIHandler::freeEnv(char **env) const
 
 
 bool CGIHandler::launch(const std::string &scriptPath,
-                        const std::string &interpreter, const Request &req)
+                        const std::string &interpreter, const Request &req,
+                        const std::string &scriptName)
 {
     closePipePair(_stdinPipe);
     closePipePair(_stdoutPipe);
@@ -461,7 +466,7 @@ bool CGIHandler::launch(const std::string &scriptPath,
         argv[1] = const_cast<char *>(scriptPath.c_str());
         argv[2] = NULL;
 
-        char **envp = buildEnv(interpreter, scriptPath, req);
+        char **envp = buildEnv(interpreter, scriptPath, req, scriptName);
         execve(interpreter.c_str(), argv, envp);
         freeEnv(envp);
         _exit(127);

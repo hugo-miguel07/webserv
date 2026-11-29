@@ -16,12 +16,13 @@ private:
 
     char    **buildEnv(const std::string &interpreter,
                        const std::string &scriptPath,
-                       const Request &req);
+                       const Request &req, const std::string &scriptName);
 
     void    freeEnv(char **env) const;
 
     bool    launch(const std::string &scriptPath,
-                   const std::string &interpreter, const Request &req);
+                   const std::string &interpreter, const Request &req,
+                   const std::string &scriptName);
 
     pid_t   _cgiPid;
 
