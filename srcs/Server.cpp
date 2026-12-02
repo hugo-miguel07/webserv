@@ -163,6 +163,7 @@ void Server::handleRead(Client &client)
     char    buffer[4096];
     Request req(client);
     bool    header_status;
+    bool    request_ready = false;
 
     ssize_t bytes = recv(client.getFd(), buffer, sizeof(buffer), 0);
     if (bytes > 0)
@@ -184,6 +185,7 @@ void Server::handleRead(Client &client)
             {
                 std::cout << "Framing complete" << std::endl;
                 req.start_parsing(client.getRequestBuffer());
+                request_ready = true;
             }
             else
                 std::cout << "Framing not complete" << std::endl;
@@ -196,6 +198,7 @@ void Server::handleRead(Client &client)
             {
                 std::cout << "Chuncked complete" << std::endl;
                 req.start_parsing(client.getRequestBuffer());
+                request_ready = true;
             }
             else
                 std::cout << "Chuncked not complete" << std::endl;
@@ -206,6 +209,7 @@ void Server::handleRead(Client &client)
         {
             std::cout << "Request (no body) complete" << std::endl;
             req.start_parsing(client.getRequestBuffer());
+            request_ready = true;
         }
         }
         catch (const std::exception &e)
@@ -220,7 +224,7 @@ void Server::handleRead(Client &client)
             header_status = false;
         }
         /*==============================================================================*/
-        if (header_status)
+        if (request_ready)
         {
             client.setConfig(req.getConfig());
 
@@ -343,7 +347,7 @@ void Server::handleRead(Client &client)
                 }
             }
         }
-        if (header_status)
+        if (request_ready)
         {
             client.clearRequestBuffer();
             client.setResponseOffset(0);
