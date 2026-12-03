@@ -13,10 +13,36 @@
 
     <p><a href="/index.html">Back to index</a></p>
 
-    <form method="post" action="/delete">
-        <label for="filename">File name:</label>
-        <input id="filename" type="text" name="filename" placeholder="example.txt">
-        <button type="submit">Delete</button>
-    </form>
+   <form id="delete-form">
+    <label for="filename">File name:</label>
+    <input id="filename" required placeholder="example.txt">
+    <button type="submit">Delete</button>
+</form>
+<p id="result" aria-live="polite"></p>
+
 </body>
 </html>
+
+<script>
+document.getElementById("delete-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const filename = document.getElementById("filename").value.trim();
+    const result = document.getElementById("result");
+
+    // Keep this to simple filenames, not paths.
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(filename)) {
+        result.textContent = "Enter a simple filename, such as example.txt.";
+        return;
+    }
+
+    try {
+        const response = await fetch(`/uploads/${filename}`, { method: "DELETE" });
+        result.textContent = response.status === 204
+            ? "File deleted."
+            : `Delete failed: HTTP ${response.status}`;
+    } catch (error) {
+        result.textContent = "Could not reach the server.";
+    }
+});
+</script>

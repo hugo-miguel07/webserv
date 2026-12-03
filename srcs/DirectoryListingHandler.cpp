@@ -13,8 +13,6 @@ Handler::e_status DirectoryListingHandler::handle(const Request &req,
                                                   const ServerConfig &srv,
                                                   const Locations &loc)
 {
-    (void)req;
-
     const std::string &root = loc.getRoot().empty() ? srv.getRoot()
                                                     : loc.getRoot();
     std::string dirPath;
@@ -23,18 +21,29 @@ Handler::e_status DirectoryListingHandler::handle(const Request &req,
         buildError(res, 404);
         return (DONE);
     }
-    return (serve(res, dirPath, req.path));
+    const std::vector<std::string> &methods = loc.getAllowedMethods();
+    bool allowDelete = false;
+    for (size_t i = 0; i < methods.size(); ++i)
+    {
+        if (methods[i] == "DELETE")
+        {
+            allowDelete = true;
+            break;
+        }
+    }
+    return (serve(res, dirPath, req.path, allowDelete));
 }
 
 Handler::e_status DirectoryListingHandler::serve(Response &res,
                                                  const std::string &dirPath,
-                                                 const std::string &urlPath)
+                                                 const std::string &urlPath,
+                                                 bool allowDelete)
 {
     std::vector<std::string> entries = listEntries(dirPath);
     res.clear();
     res.setStatus(200, "OK");
     res.setHeader("Content-Type", "text/html");
-    res.setBody(buildHtml(dirPath, urlPath, entries));
+    res.setBody(buildHtml(dirPath, urlPath, entries, allowDelete));
     return (DONE);
 }
 
@@ -74,14 +83,14 @@ DirectoryListingHandler::listEntries(const std::string &dirPath) const
 
 std::string DirectoryListingHandler::buildHtml(const std::string &dirPath,
                                                const std::string &urlPath,
-                                               const std::vector<std::string> &entries) const
+                                               const std::vector<std::string> &entries,
+                                               bool allowDelete) const
 {
-    (void)dirPath;
-
     std::ostringstream out;
     out << "<html>\r\n<head><title>Index of " << htmlEscape(urlPath)
         << "</title></head>\r\n"
-        << "<body>\r\n<h1>Index of " << htmlEscape(urlPath) << "</h1>\r\n<ul>\r\n";
+        << "<body>\r\n<h1>Index of " << htmlEscape(urlPath) << "</h1>\r\n"
+        << "<ul id=\"directory-list\">\r\n";
 
     std::string encodedPath;
     size_t segStart = 0;
@@ -104,10 +113,47 @@ std::string DirectoryListingHandler::buildHtml(const std::string &dirPath,
     {
         std::string href = encodedPath + urlEncode(entries[i]);
         out << "<li><a href=\"" << href << "\">" << htmlEscape(entries[i])
-            << "</a></li>\r\n";
+            << "</a>";
+
+        std::string entryPath = dirPath;
+        if (entryPath.empty() || entryPath[entryPath.size() - 1] != '/')
+            entryPath += '/';
+        entryPath += entries[i];
+        if (allowDelete && isFile(entryPath))
+        {
+            out << " <button type=\"button\" class=\"delete-file\" data-name=\""
+                << htmlEscape(entries[i]) << "\">Delete</button>";
+        }
+        out << "</li>\r\n";
     }
 
-    out << "</ul>\r\n<hr><center>webserv</center>\r\n</body>\r\n</html>\r\n";
+    out << "</ul>\r\n<p id=\"delete-result\" role=\"status\" aria-live=\"polite\"></p>\r\n";
+    if (allowDelete)
+    {
+        out << "<script>\r\n"
+            << "document.getElementById(\"directory-list\").addEventListener(\"click\", async function(event) {\r\n"
+            << "    const button = event.target.closest(\"button.delete-file\");\r\n"
+            << "    if (!button) return;\r\n"
+            << "    button.disabled = true;\r\n"
+            << "    const query = new URLSearchParams({ filename: button.dataset.name });\r\n"
+            << "    const result = document.getElementById(\"delete-result\");\r\n"
+            << "    try {\r\n"
+            << "        const response = await fetch(window.location.pathname + \"?\" + query, { method: \"DELETE\" });\r\n"
+            << "        if (response.status === 204) {\r\n"
+            << "            button.closest(\"li\").remove();\r\n"
+            << "            result.textContent = \"File deleted.\";\r\n"
+            << "        } else {\r\n"
+            << "            button.disabled = false;\r\n"
+            << "            result.textContent = \"Delete failed: HTTP \" + response.status;\r\n"
+            << "        }\r\n"
+            << "    } catch (error) {\r\n"
+            << "        button.disabled = false;\r\n"
+            << "        result.textContent = \"Could not reach the server.\";\r\n"
+            << "    }\r\n"
+            << "});\r\n"
+            << "</script>\r\n";
+    }
+    out << "<hr><center>webserv</center>\r\n</body>\r\n</html>\r\n";
     return (out.str());
 }
 

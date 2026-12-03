@@ -98,7 +98,7 @@ Handler::e_status StaticHandler::handle(const Request &req, Response &res,
             return (DONE);
 
         if (loc.getAutoIndex())
-            return (serveDirectoryListing(req, res, filePath));
+            return (serveDirectoryListing(req, res, filePath, loc));
 
         buildError(res, 404);
         return (DONE);
@@ -212,10 +212,21 @@ bool StaticHandler::serveIndex(const std::string &dirPath,
 
 Handler::e_status StaticHandler::serveDirectoryListing(const Request &req,
                                                        Response &res,
-                                                       const std::string &dirPath)
+                                                       const std::string &dirPath,
+                                                       const Locations &loc)
 {
     DirectoryListingHandler lister;
-    return (lister.serve(res, dirPath, req.path));
+    const std::vector<std::string> &methods = loc.getAllowedMethods();
+    bool allowDelete = false;
+    for (size_t i = 0; i < methods.size(); ++i)
+    {
+        if (methods[i] == "DELETE")
+        {
+            allowDelete = true;
+            break;
+        }
+    }
+    return (lister.serve(res, dirPath, req.path, allowDelete));
 }
 
 

@@ -217,6 +217,28 @@ int main()
                              makeLoc("/emptydir"));
         expect(res.statusCode == 404, "static: autoindex off, no index -> 404");
 
+        mkdir((root + "/uploads").c_str(), 0755);
+        writeFile(root + "/uploads/with space.txt", "uploaded");
+        Locations uploadsListing = makeLoc("/uploads");
+        uploadsListing.setAutoIndex(true);
+        uploadsListing.setAllowedMethod("GET");
+        uploadsListing.setAllowedMethod("DELETE");
+        staticHandler.handle(makeReq("GET", "/uploads/", ""), res, srv,
+                             uploadsListing);
+        expect(res.statusCode == 200
+               && contains(res.body, "with space.txt")
+               && contains(res.body, "class=\"delete-file\""),
+               "directory listing: DELETE-enabled files have delete buttons");
+
+        Locations readOnlyListing = makeLoc("/uploads");
+        readOnlyListing.setAutoIndex(true);
+        readOnlyListing.setAllowedMethod("GET");
+        staticHandler.handle(makeReq("GET", "/uploads/", ""), res, srv,
+                             readOnlyListing);
+        expect(res.statusCode == 200
+               && !contains(res.body, "class=\"delete-file\""),
+               "directory listing: no delete button without DELETE permission");
+
         staticHandler.handle(makeReq("GET", "/missing.txt", ""), res, srv,
                              makeLoc("/"));
         expect(res.statusCode == 404, "static: missing file -> 404");
@@ -491,6 +513,23 @@ int main()
         expect(res.statusCode == 403, "delete: traversal -> 403");
         expect(fileExists(root + "/secret2.txt"),
                "delete: traversal target intact");
+
+        Locations uploadsDelete = makeLoc("/uploads");
+        uploadsDelete.setAllowedMethod("DELETE");
+
+        Request queryDelete = makeReq("DELETE", "/uploads/", "");
+        queryDelete.query = "filename=with+space.txt";
+        deleter.handle(queryDelete, res, srv, uploadsDelete);
+        expect(res.statusCode == 204
+               && !fileExists(root + "/uploads/with space.txt"),
+               "delete: encoded filename query deletes a file with spaces");
+
+        writeFile(root + "/secret2.txt", "still safe");
+        Request traversalQuery = makeReq("DELETE", "/uploads/", "");
+        traversalQuery.query = "filename=..%2Fsecret2.txt";
+        deleter.handle(traversalQuery, res, srv, uploadsDelete);
+        expect(res.statusCode == 400 && fileExists(root + "/secret2.txt"),
+               "delete: filename query rejects path separators");
 
         Locations getOnly = makeLoc("/d");
         getOnly.setAllowedMethod("GET");

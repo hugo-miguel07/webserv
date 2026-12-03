@@ -12,6 +12,7 @@ from pathlib import Path
 
 
 PROJECT = Path(__file__).resolve().parents[1]
+SERVER_BINARY = Path(os.environ.get("WEBSERV_BINARY", PROJECT / "webserv")).resolve()
 
 
 def receive_response(client):
@@ -41,6 +42,7 @@ def main():
             directory.mkdir(parents=True)
         (root / "files/private").mkdir()
         (root / "files/private/secret.txt").write_bytes(b"protected")
+        (root / "files/with space.txt").write_bytes(b"space filename")
         (root / "index.html").write_bytes(b"main index")
         (root / "priority").mkdir()
         (root / "priority/fallback.html").write_bytes(b"fallback index")
@@ -122,7 +124,7 @@ server {
 
         with (work / "server.log").open("w+") as log:
             process = subprocess.Popen(
-                [str(PROJECT / "webserv"), str(configuration)],
+                [str(SERVER_BINARY), str(configuration)],
                 cwd=PROJECT, stdout=log, stderr=log,
             )
             try:
@@ -201,9 +203,15 @@ server {
                 status, headers, _ = request("GET", "/files?page=2")
                 check(status == 301 and headers["location"] == "/files/?page=2", "directory redirect preserves query")
                 status, _, body = request("GET", "/files/")
-                check(status == 200 and b"raw.txt" in body, "StaticHandler delegates autoindex to listing handler")
+                check(status == 200 and b"raw.txt" in body
+                      and b'class="delete-file"' in body
+                      and b"with space.txt" in body,
+                      "autoindex lists uploads with per-file delete controls")
                 status, _, body = request("GET", "/files/multi.txt")
                 check(status == 200 and body == b"Content-Length in file contents", "uploaded file can be served")
+                status, _, _ = request("DELETE", "/files/?filename=with+space.txt")
+                check(status == 204 and not (root / "files/with space.txt").exists(),
+                      "autoindex delete endpoint handles filenames with spaces")
                 status, _, _ = request("DELETE", "/files/raw.txt")
                 check(status == 204 and not (root / "files/raw.txt").exists(), "DELETE reaches specific location and handler")
                 status, headers, _ = request("DELETE", "/index.html")

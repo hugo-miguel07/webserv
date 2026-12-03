@@ -27,7 +27,8 @@ private:
 
     e_status serveDirectoryListing(const Request &req,
                                    Response &res,
-                                   const std::string &dirPath);
+                                   const std::string &dirPath,
+                                   const Locations &loc);
 
     const char *guessContentType(const std::string &filePath) const;
 };

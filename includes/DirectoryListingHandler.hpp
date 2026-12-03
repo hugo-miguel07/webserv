@@ -12,14 +12,16 @@ public:
 
     e_status serve(Response &res,
                    const std::string &dirPath,
-                   const std::string &urlPath);
+                   const std::string &urlPath,
+                   bool allowDelete = false);
 
 private:
     std::vector<std::string>    listEntries(const std::string &dirPath) const;
 
     std::string                 buildHtml(const std::string &dirPath,
                                           const std::string &urlPath,
-                                          const std::vector<std::string> &entries) const;
+                                          const std::vector<std::string> &entries,
+                                          bool allowDelete) const;
 
     static std::string          urlEncode(const std::string &raw);
 
