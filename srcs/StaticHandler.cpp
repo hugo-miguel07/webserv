@@ -100,7 +100,7 @@ Handler::e_status StaticHandler::handle(const Request &req, Response &res,
         if (loc.getAutoIndex())
             return (serveDirectoryListing(req, res, filePath, loc));
 
-        buildError(res, 404);
+        buildError(res, 403);
         return (DONE);
     }
 

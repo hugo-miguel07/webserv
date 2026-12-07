@@ -215,7 +215,7 @@ int main()
 
         staticHandler.handle(makeReq("GET", "/emptydir/", ""), res, srv,
                              makeLoc("/emptydir"));
-        expect(res.statusCode == 404, "static: autoindex off, no index -> 404");
+        expect(res.statusCode == 403, "static: autoindex off, no index -> 403");
 
         mkdir((root + "/uploads").c_str(), 0755);
         writeFile(root + "/uploads/with space.txt", "uploaded");

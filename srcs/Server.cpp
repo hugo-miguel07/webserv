@@ -167,29 +167,12 @@ void Server::removeClients()
 void Server::handleRead(Client &client)
 {
     if (client.getResponseReady())
-    {
         return;
-    }
-
     char read_buffer[65536];
     const ssize_t received_bytes = recv(client.getFd(), read_buffer, sizeof(read_buffer), 0);
-
-    if (received_bytes == 0)
+    if (received_bytes <= 0)
     {
         _removeClients.push_back(client.getFd());
-        return;
-    }
-
-    if (received_bytes < 0)
-    {
-        const int read_error = errno;
-        const bool can_retry = read_error == EAGAIN
-            || read_error == EWOULDBLOCK || read_error == EINTR;
-
-        if (!can_retry)
-        {
-            _removeClients.push_back(client.getFd());
-        }
         return;
     }
 
@@ -342,7 +325,7 @@ void Server::handleWrite(Client &client)
     ssize_t bytes = send(client.getFd(), res.c_str() + offset, res.length() - offset, MSG_NOSIGNAL);
     if (bytes <= 0)
     {
-        if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+        if (bytes < 0)
             return;
         client.setResponseReady(false);
         _removeClients.push_back(client.getFd());

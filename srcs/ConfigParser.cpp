@@ -192,6 +192,22 @@ Locations ConfigParser::handleLocation(const std::vector<Token> &tokens, size_t 
     else
         throw std::runtime_error("Unexpected token '" + tokens[i].content + "' expecting -> '}' (Line " + to_string(tokens[i].line) + ")");
     // debugLocations();
+    
+    bool allowsPost = false;
+    std::vector<std::string> methods = _loc.getAllowedMethods();
+    for (size_t i = 0; i < methods.size(); ++i)
+    {
+        if (methods[i] == "POST")
+            allowsPost = true;
+    }
+
+    const bool isCgiRoute = !_loc.getCgiExtension().empty() || !_loc.getCgiPath().empty();
+    const bool isRedirect = !_loc.getReturn().empty();
+
+    if (allowsPost && !isCgiRoute && !isRedirect && _loc.getUploadStore().empty())
+    {
+        throw std::runtime_error("POST requires upload_store unless the location is CGI or a redirect");
+    }
     return (_loc);
 }
 
@@ -338,6 +354,18 @@ ServerConfig ConfigParser::parseServerInfo(const std::vector<Token>& tokens, siz
         size_t error_line = tokens.empty() ? 1 : tokens.back().line;
         throw std::runtime_error("Missing '}' for server (line: " + to_string(error_line) + ")");
     }
+    std::vector<Locations> locs = _serv.getLocations();
+    Locations mainPath;
+    for (size_t i = 0; i < locs.size(); i++)
+    {
+        if (locs[i].getPath() == "/")
+        {
+            mainPath = locs[i];
+            break;
+        }
+    }
+    if (_serv.getRoot() == "" && mainPath.getRoot() == "")
+        throw (std::runtime_error("Can not start the server without a root set"));
     // debugServers();    
     return (_serv);
 }

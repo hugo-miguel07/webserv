@@ -6,7 +6,7 @@
 class Config
 {
 private:
-    std::vector<ServerConfig> _servers; //iteratar ate enconatra server name
+    std::vector<ServerConfig> _servers;
 public:
     Config();
     ~Config();

@@ -30,7 +30,6 @@ document.getElementById("delete-form").addEventListener("submit", async (event) 
     const filename = document.getElementById("filename").value.trim();
     const result = document.getElementById("result");
 
-    // Keep this to simple filenames, not paths.
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(filename)) {
         result.textContent = "Enter a simple filename, such as example.txt.";
         return;

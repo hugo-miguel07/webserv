@@ -8,7 +8,6 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <sys/time.h>
-#include <errno.h>
 
 
 static const int    CGI_TIMEOUT_MS = 5000;
@@ -81,7 +80,7 @@ static bool communicateCgi(int &inputFd, int &outputFd,
         fds[1].events = POLLIN;
         fds[1].revents = 0;
         const int ready = poll(fds, 2, left);
-        if (ready < 0 && errno == EINTR)
+        if (ready < 0)
             continue;
         if (ready <= 0)
         {
@@ -102,7 +101,7 @@ static bool communicateCgi(int &inputFd, int &outputFd,
             }
             else if (n == 0)
                 closeEnd(outputFd);
-            else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+            else
                 return false;
         }
         if (fds[1].revents & (POLLERR | POLLNVAL))
@@ -114,7 +113,7 @@ static bool communicateCgi(int &inputFd, int &outputFd,
             const ssize_t n = write(inputFd, input.data() + sent, count);
             if (n > 0)
                 sent += static_cast<size_t>(n);
-            else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+            else if (n <= 0)
                 return false;
         }
         if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))
