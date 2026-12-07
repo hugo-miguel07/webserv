@@ -1,11 +1,8 @@
 #include "Server.hpp"
+#include "HandlerSelector.hpp"
+#include "Response.hpp"
 #include "Client.hpp"
 #include "Request.hpp"
-#include "StaticHandler.hpp"
-#include "UploadHandler.hpp"
-#include "DeleteHandler.hpp"
-#include "RedirectHandler.hpp"
-#include "CGIHandler.hpp"
 #include <cerrno>
 
 Server::Server(const Config &config) : _config(config) {}
@@ -70,12 +67,6 @@ bool Server::isServerFd(int fd)
     return false;
 }
 
-Locations Server::findLocation(const ServerConfig &config, const std::string &path,
-                                const std::string &method) const
-{
-    return config.findLocation(path, method);
-}
-
 void Server::enablePollOut()
 {
     for (size_t i = 0; i < _pollfds.size(); i++)
@@ -94,15 +85,8 @@ void Server::run()
 {
     while (g_running)
     {
-        const std::time_t now = std::time(NULL);
-        for (std::map<int, std::time_t>::const_iterator it = _drainingClients.begin();
-             it != _drainingClients.end(); ++it)
-            if (it->second != 0 && it->second <= now)
-                _removeClients.push_back(it->first);
-        Server::removeClients();
         Server::enablePollOut();
-        int ret = poll(_pollfds.data(), _pollfds.size(),
-                       _drainingClients.empty() ? -1 : 1000);
+        int ret = poll(_pollfds.data(), _pollfds.size(), -1);
         if (ret == -1)
         {
             if (g_running)
@@ -148,7 +132,6 @@ void Server::removeClients()
             {
                 close(it->getFd());
                 _requests.erase(it->getFd());
-                _drainingClients.erase(it->getFd());
                 if (&(*it) != &_clients.back())
                     it->swap(_clients.back());
                 _clients.pop_back();
@@ -168,108 +151,33 @@ void Server::handleRead(Client &client)
 {
     if (client.getResponseReady())
         return;
+    Request &request = _requests.find(client.getFd())->second;
     char read_buffer[65536];
-    const ssize_t received_bytes = recv(client.getFd(), read_buffer, sizeof(read_buffer), 0);
+    const size_t read_size = request.limitReadSize(client.getRequestBuffer().size(), sizeof(read_buffer));
+    const ssize_t received_bytes = recv(client.getFd(), read_buffer, read_size, 0);
     if (received_bytes <= 0)
     {
         _removeClients.push_back(client.getFd());
         return;
     }
 
-    // Discard rejected input after sending 413 instead of resetting the socket.
-    if (_drainingClients.count(client.getFd()) != 0)
-        return;
-
     client.appendRequest(read_buffer, received_bytes);
 
-    Request &request = _requests.find(client.getFd())->second;
     Response response;
     bool request_parsed = false;
 
     try
     {
-        const std::string &request_buffer = client.getRequestBuffer();
-        if (request.headers.empty())
-        {
-            if (!request.checkHeader(request_buffer))
-                return;
-            request.HeadersToMap(request_buffer);
-            request.readingBody(request_buffer);
-            request.RequestLineParsing(request_buffer);
-        }
-
-        const ServerConfig &server_config = request.getServerConfig();
-        const Locations location = findLocation(server_config, request.path, request.method);
-        const size_t max_body_size = location.getBodySize() == 0
-            ? server_config.getBodySize() : location.getBodySize();
-        if (request.getContentLength() > max_body_size)
+        request_parsed = request.start_parsing(client.getRequestBuffer());
+        if (!request_parsed)
+            return;
+        const size_t max_body_size = request.getServerConfig().getMaxBodySize(request.path, request.method);
+        if (request.getAnnouncedBodySize() > max_body_size)
         {
             throw 413;
         }
 
-        if (request.getHasContentStatus())
-        {
-            const bool body_complete = request.checkingBody_framing(request_buffer);
-            if (!body_complete)
-            {
-                return;
-            }
-        }
-
-        if (request.getTransferEncodingStatus())
-        {
-            const bool body_complete = request.checkingBody_chuncked(request_buffer, max_body_size);
-            if (!body_complete)
-            {
-                return;
-            }
-        }
-
-        request.start_parsing(request_buffer);
-        request_parsed = true;
-
-        if (request.body.size() > max_body_size)
-        {
-            throw 413;
-        }
-
-        StaticHandler static_handler;
-        RedirectHandler redirect_handler;
-        CGIHandler cgi_handler;
-        UploadHandler upload_handler;
-        DeleteHandler delete_handler;
-        Handler *selected_handler = &static_handler;
-
-        if (!location.getReturn().empty())
-        {
-            selected_handler = &redirect_handler;
-        }
-        else if (!location.getCgiExtension().empty() || !location.getCgiPath().empty())
-        {
-            selected_handler = &cgi_handler;
-        }
-        else if (request.method == "POST" && !location.getUploadStore().empty())
-        {
-            selected_handler = &upload_handler;
-        }
-        else if (request.method == "DELETE")
-        {
-            selected_handler = &delete_handler;
-        }
-
-        // Handlers must enforce the same limit as request framing.
-        ServerConfig handler_config = server_config;
-        handler_config.setBodySize(max_body_size);
-        const Handler::e_status handler_status =
-            selected_handler->handle(request, response, handler_config, location);
-
-        const bool handler_finished = handler_status == Handler::DONE;
-        const bool response_has_error = response.statusCode >= 400;
-        if (!handler_finished && !response_has_error)
-        {
-            response.clear();
-            response.setError(500);
-        }
+        response.setError(501);
     }
     catch (int status_code)
     {
@@ -278,8 +186,8 @@ void Server::handleRead(Client &client)
 
         if (status_code == 405)
         {
-            const Locations location = findLocation(request.getServerConfig(), request.path, request.method);
-            const std::vector<std::string> allowed_methods = location.getAllowedMethods();
+            const HandlerSelector handler(request);
+            const std::vector<std::string> allowed_methods = handler.getLocation().getAllowedMethods();
             std::string allow_header;
 
             for (size_t i = 0; i < allowed_methods.size(); ++i)
@@ -307,9 +215,8 @@ void Server::handleRead(Client &client)
         response.setError(status_code);
     }
 
-    if (response.statusCode == 413)
-        _drainingClients[client.getFd()] = 0;
     client.clearRequestBuffer();
+    // The HandlerSelector in the 405 branch has gone out of scope.
     _requests.erase(client.getFd());
     response.setHeader("Connection", "close");
     std::string serialized_response = response.toString();
@@ -336,17 +243,7 @@ void Server::handleWrite(Client &client)
     {
         client.setResponseReady(false);
         Server::disablePollOut(client.getFd());
-        if (_drainingClients.count(client.getFd()) != 0)
-        {
-            // FIN makes the response readable immediately; keep receiving briefly
-            // so bytes already in flight cannot turn the close into a TCP reset.
-            shutdown(client.getFd(), SHUT_WR);
-            _drainingClients[client.getFd()] = std::time(NULL) + 2;
-            std::string empty;
-            client.setResponseBuffer(empty);
-        }
-        else
-            _removeClients.push_back(client.getFd());
+        _removeClients.push_back(client.getFd());
     }
 }
 
@@ -432,7 +329,6 @@ void Server::shut_down()
     }
     this->_clients.clear();
     _requests.clear();
-    _drainingClients.clear();
     
     for (std::vector<struct pollfd>::iterator it = _pollfds.begin(); it != _pollfds.end(); ++it)
     {

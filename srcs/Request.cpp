@@ -5,7 +5,8 @@ Request::Request()
     : Client(),
       _TransferMethod(""),
       _nextRequestBytes(0),
-      _contentLen(0),
+      _bodySize(0),
+      _announcedBodySize(0),
       _finisedHeader(false),
       _hasContent(false),
       _hasTransferEncoding(false),
@@ -13,8 +14,7 @@ Request::Request()
       _bodyStart(0),
       _chunkState(CHUNK_SIZE),
       _chunkPosition(0),
-      _chunkSize(0),
-      _chunkTotal(0)
+      _chunkSize(0)
 {
 }
 
@@ -22,7 +22,8 @@ Request::Request(std::vector<ServerConfig> parsedServers)
     : Client(),
       _TransferMethod(""),
       _nextRequestBytes(0),
-      _contentLen(0),
+      _bodySize(0),
+      _announcedBodySize(0),
       _finisedHeader(false),
       _hasContent(false),
       _hasTransferEncoding(false),
@@ -31,7 +32,6 @@ Request::Request(std::vector<ServerConfig> parsedServers)
       _chunkState(CHUNK_SIZE),
       _chunkPosition(0),
       _chunkSize(0),
-      _chunkTotal(0),
       _parsedServers(parsedServers)
 {
 }
@@ -83,7 +83,7 @@ size_t Request::getContentLength() const
     const std::string length_header = getHeader("content-length");
     if (length_header.empty())
     {
-        return _contentLen;
+        return 0;
     }
 
     const bool contains_non_digit =
@@ -105,9 +105,48 @@ size_t Request::getContentLength() const
     return content_length;
 }
 
+size_t Request::getBodySize() const
+{
+    return _bodySize;
+}
+
+size_t Request::getAnnouncedBodySize() const
+{
+    return _announcedBodySize;
+}
+
 const ServerConfig &Request::getServerConfig() const
 {
     return _server;
+}
+
+size_t Request::limitReadSize(size_t bufferedBytes, size_t capacity) const
+{
+    size_t payload_start;
+    size_t payload_size;
+    if (_hasContent)
+    {
+        payload_start = _bodyStart;
+        payload_size = _announcedBodySize;
+    }
+    else if (_chunkState == CHUNK_DATA)
+    {
+        payload_start = _chunkPosition;
+        payload_size = _chunkSize;
+    }
+    else
+    {
+        return capacity;
+    }
+
+    const size_t received = bufferedBytes - payload_start;
+    if (received >= payload_size)
+        return capacity;
+
+    const size_t remaining = payload_size - received;
+    if (remaining < capacity)
+        return remaining;
+    return capacity;
 }
 
 bool Request::checkHeader(const std::string& buffer)
@@ -121,7 +160,10 @@ bool Request::checkHeader(const std::string& buffer)
     const size_t header_end = buffer.find("\r\n\r\n", _headerSearchOffset);
     if (header_end == std::string::npos)
     {
-        _headerSearchOffset = buffer.size() > 3 ? buffer.size() - 3 : 0;
+        if (buffer.size() > 3)
+            _headerSearchOffset = buffer.size() - 3;
+        else
+            _headerSearchOffset = 0;
         return false;
     }
     _bodyStart = header_end + 4;
@@ -145,14 +187,9 @@ bool Request::checkHeader(const std::string& buffer)
     return true;
 }
 
-void Request::readingBody(const std::string& buffer)
+void Request::readingBody()
 {
-    if (headers.empty())
-    {
-        HeadersToMap(buffer);
-    }
-
-    _contentLen = 0;
+    _announcedBodySize = 0;
     _TransferMethod.clear();
 
     if (_hasContent)
@@ -173,7 +210,7 @@ void Request::readingBody(const std::string& buffer)
         }
 
         std::istringstream length_stream(length_header);
-        length_stream >> _contentLen;
+        length_stream >> _announcedBodySize;
         if (length_stream.fail())
         {
             throw std::runtime_error("Invalid content length");
@@ -209,17 +246,20 @@ bool Request::checkingBody_framing(const std::string& buffer)
     }
     const size_t body_start = _bodyStart;
     const size_t received_body_bytes = buffer.size() - body_start;
-    if (received_body_bytes < _contentLen)
+    if (received_body_bytes < _announcedBodySize)
     {
         return false;
     }
 
-    _nextRequestBytes = received_body_bytes - _contentLen;
+    _nextRequestBytes = received_body_bytes - _announcedBodySize;
     return true;
 }
 
 bool Request::checkingBody_chuncked(const std::string& buffer, size_t maxBodySize)
 {
+    if (_announcedBodySize > maxBodySize)
+        throw 413;
+
     const std::string header_separator = "\r\n\r\n";
     const std::string line_ending = "\r\n";
     const std::string hexadecimal_digits = "0123456789abcdefABCDEF";
@@ -230,9 +270,6 @@ bool Request::checkingBody_chuncked(const std::string& buffer, size_t maxBodySiz
             return false;
         _chunkPosition = header_end + header_separator.size();
     }
-    if (_chunkTotal > maxBodySize)
-        throw 413;
-
     while (_chunkState == CHUNK_SIZE || _chunkState == CHUNK_DATA)
     {
         if (_chunkState == CHUNK_SIZE)
@@ -270,10 +307,9 @@ bool Request::checkingBody_chuncked(const std::string& buffer, size_t maxBodySiz
                 throw std::runtime_error("Invalid chunk size");
             }
 
-            // Check the announced payload before waiting for the chunk data.
-            if (chunk_size > maxBodySize - _chunkTotal)
+            if (chunk_size > maxBodySize - _announcedBodySize)
                 throw 413;
-            _chunkTotal += chunk_size;
+            _announcedBodySize += chunk_size;
 
             _chunkPosition = size_line_end + line_ending.size();
             _chunkSize = chunk_size;
@@ -303,6 +339,8 @@ bool Request::checkingBody_chuncked(const std::string& buffer, size_t maxBodySiz
             throw std::runtime_error("Invalid chunk ending");
         }
 
+        body.append(buffer, _chunkPosition, _chunkSize);
+        _bodySize = body.size();
         _chunkPosition = data_end + line_ending.size();
         _chunkState = CHUNK_SIZE;
     }
@@ -367,21 +405,39 @@ bool Request::checkingBody_chuncked(const std::string& buffer, size_t maxBodySiz
     return _chunkState == CHUNK_DONE;
 }
 
-void Request::start_parsing(const std::string& requestbuffer)
+bool Request::start_parsing(const std::string& requestbuffer)
 {
-    _requestLine.clear();
+    if (headers.empty())
+    {
+        if (!checkHeader(requestbuffer))
+            return false;
 
-    RequestLineParsing(requestbuffer);
-    HeadersToMap(requestbuffer);
+        _requestLine.clear();
+        HeadersToMap(requestbuffer);
+        readingBody();
+        RequestLineParsing(requestbuffer);
+        query = _requestLine["Query"];
+        version = _requestLine["Version"];
+    }
 
-    method = _requestLine["Method"];
-    path = _requestLine["Path"];
-    query = _requestLine["Query"];
-    version = _requestLine["Version"];
+    const size_t max_body_size = _server.getMaxBodySize(path, method);
+    if (_hasContent)
+    {
+        if (_announcedBodySize > max_body_size)
+            throw 413;
+        if (!checkingBody_framing(requestbuffer))
+            return false;
+    }
+    if (_hasTransferEncoding && !checkingBody_chuncked(requestbuffer, max_body_size))
+        return false;
 
     MethodParsing(method);
-    readingBody(requestbuffer);
-    parseBody(requestbuffer);
+    if (_hasContent)
+    {
+        body.assign(requestbuffer, _bodyStart, _announcedBodySize);
+        _bodySize = body.size();
+    }
+    return true;
 }
 
 void Request::RequestLineParsing(const std::string& request)
@@ -407,7 +463,7 @@ void Request::RequestLineParsing(const std::string& request)
     const std::string parsed_method = request_line.substr(0, method_end);
     const bool supported_method =
         parsed_method == "GET" || parsed_method == "POST"
-        || parsed_method == "DELETE" || parsed_method == "HEAD";
+        || parsed_method == "DELETE";
     if (!supported_method)
     {
         throw std::runtime_error("Invalid method");
@@ -598,35 +654,6 @@ void Request::HostParsing(std::string host)
     throw std::runtime_error("Invalid host");
 }
 
-void Request::parseBody(const std::string &buffer)
-{
-    const std::string header_separator = "\r\n\r\n";
-    const size_t header_end = buffer.find(header_separator);
-    if (header_end == std::string::npos)
-    {
-        throw std::runtime_error("Invalid body");
-    }
-
-    const size_t body_start = header_end + header_separator.size();
-    if (_hasContent)
-    {
-        if (!checkingBody_framing(buffer))
-        {
-            throw std::runtime_error("Incomplete body");
-        }
-
-        body = buffer.substr(body_start, _contentLen);
-    }
-    else if (_hasTransferEncoding)
-    {
-        parseChunkedBody(buffer, body_start);
-    }
-    else
-    {
-        body.clear();
-    }
-}
-
 void Request::MethodParsing(std::string method)
 {
     const Locations location = _server.findLocation(_requestLine["Path"], method);
@@ -645,60 +672,4 @@ void Request::MethodParsing(std::string method)
     }
 
     throw 405;
-}
-
-void Request::parseChunkedBody(const std::string &buffer, size_t pos)
-{
-    if (!checkingBody_chuncked(buffer))
-    {
-        throw std::runtime_error("Incomplete chunked body");
-    }
-
-    body.clear();
-    const std::string line_ending = "\r\n";
-
-    while (true)
-    {
-        const size_t size_line_end = buffer.find(line_ending, pos);
-        if (size_line_end == std::string::npos)
-        {
-            throw std::runtime_error("Invalid chunk");
-        }
-
-        const std::string size_line = buffer.substr(pos, size_line_end - pos);
-        size_t chunk_size = 0;
-        std::istringstream size_stream(size_line);
-        size_stream >> std::hex >> chunk_size;
-        if (size_stream.fail())
-        {
-            throw std::runtime_error("Invalid chunk size");
-        }
-
-        const size_t data_start = size_line_end + line_ending.size();
-        pos = data_start;
-        if (chunk_size == 0)
-        {
-            break;
-        }
-
-        const size_t available_bytes = buffer.size() - data_start;
-        if (chunk_size > available_bytes)
-        {
-            throw std::runtime_error("Incomplete chunk");
-        }
-
-        const size_t data_end = data_start + chunk_size;
-        const size_t bytes_after_data = buffer.size() - data_end;
-        if (bytes_after_data < line_ending.size())
-        {
-            throw std::runtime_error("Incomplete chunk");
-        }
-        if (buffer.compare(data_end, line_ending.size(), line_ending) != 0)
-        {
-            throw std::runtime_error("Invalid chunk ending");
-        }
-
-        body.append(buffer, data_start, chunk_size);
-        pos = data_end + line_ending.size();
-    }
 }

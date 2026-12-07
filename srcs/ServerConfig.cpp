@@ -52,6 +52,15 @@ size_t ServerConfig::getBodySize() const
 {
     return (_maxBodySize);
 }
+
+size_t ServerConfig::getMaxBodySize(const std::string& path, const std::string& method) const
+{
+    const size_t location_body_size = findLocation(path, method).getBodySize();
+    if (location_body_size != 0 && location_body_size < getBodySize())
+        return location_body_size;
+    return getBodySize();
+}
+
 std::string ServerConfig::getRoot() const
 {
     return (_root);

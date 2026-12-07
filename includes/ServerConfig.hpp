@@ -17,6 +17,7 @@ public:
     ~ServerConfig();
 
     size_t                      getBodySize() const;
+    size_t                      getMaxBodySize(const std::string& path, const std::string& method) const;
     int                         getPort() const;
     std::string                 getRoot() const;
     std::string                 getHost() const;

@@ -16,7 +16,8 @@ class Request: public Client {
     private:
         std::string                         _TransferMethod;
         int                                 _nextRequestBytes;
-        size_t                              _contentLen;
+        size_t                              _bodySize;
+        size_t                              _announcedBodySize;
         bool                                _finisedHeader;
         bool                                _hasContent;
         bool                                _hasTransferEncoding;
@@ -26,7 +27,6 @@ class Request: public Client {
         ChunkState                          _chunkState;
         size_t                              _chunkPosition;
         size_t                              _chunkSize;
-        size_t                              _chunkTotal;
         ServerConfig                        _server;
         std::string                         _serverName;
         std::map<std::string, std::string>  _requestLine;
@@ -48,25 +48,27 @@ class Request: public Client {
         bool    getHasContentStatus();
         bool    getTransferEncodingStatus();
         size_t  getContentLength() const;
+        size_t  getBodySize() const;
+        size_t  getAnnouncedBodySize() const;
+        size_t  limitReadSize(size_t bufferedBytes, size_t capacity) const;
         std::string getHeader(const std::string &name) const;
         const ServerConfig &getServerConfig() const;
 
         /*Checkers*/
         bool    checkHeader(const std::string& requestBuffer);
-        void    readingBody(const std::string& requestBuffer);
         bool    checkingBody_framing(const std::string& requestBuffer);
-        bool    checkingBody_chuncked(const std::string& requestBuffer,
-                                     size_t maxBodySize = static_cast<size_t>(-1));
+        bool    checkingBody_chuncked(const std::string& requestBuffer, size_t maxBodySize);
 
         /*Parsing*/
-        void    start_parsing(const std::string& requestBuffer);
+        bool    start_parsing(const std::string& requestBuffer);
+
+    private:
+        void    readingBody();
         void    QueryParsing(std::string requestTarget);
         void    RequestLineParsing(const std::string& requestBuffer);
         void    MethodParsing(std::string method);
         void    HeadersToMap(const std::string& requestBuffer);
-        void    parseBody(const std::string& buffer);
         void    HostParsing(std::string value);
-        void    parseChunkedBody(const std::string& buffer, size_t pos);
 };
 
 std::string trim(const std::string &str);

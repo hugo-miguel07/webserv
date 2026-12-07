@@ -37,9 +37,11 @@ document.getElementById("delete-form").addEventListener("submit", async (event) 
 
     try {
         const response = await fetch(`/uploads/${filename}`, { method: "DELETE" });
-        result.textContent = response.status === 204
-            ? "File deleted."
-            : `Delete failed: HTTP ${response.status}`;
+        if (response.status === 204) {
+            result.textContent = "File deleted.";
+        } else {
+            result.textContent = `Delete failed: HTTP ${response.status}`;
+        }
     } catch (error) {
         result.textContent = "Could not reach the server.";
     }

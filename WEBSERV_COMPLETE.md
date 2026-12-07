@@ -806,8 +806,9 @@ Handler::e_status StaticHandler::handle(const Request &req, Response &res,
         return (notAllowed(res, loc));          // 405 + Allow
 
     // 2. root efetivo + caminho seguro
-    const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                    : loc.getRoot();
+    std::string root = loc.getRoot();
+    if (root.empty())
+        root = srv.getRoot();
     std::string filePath;
     if (!resolvePath(root, req.path, filePath))
     {
@@ -924,8 +925,9 @@ HANDLER_BASE.md §4 estava errado e já foi corrigido lá também.
 ### 3. Root — override da location com fallback para o server
 
 ```cpp
-const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                : loc.getRoot();
+std::string root = loc.getRoot();
+if (root.empty())
+    root = srv.getRoot();
 ```
 
 Semântica nginx: a location **herda** o root do server a menos que
@@ -1526,8 +1528,9 @@ Quando o router chama `handle()` diretamente (sem passar pelo
 `StaticHandler`), a resolução defensiva continua lá:
 
 ```cpp
-const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                : loc.getRoot();
+std::string root = loc.getRoot();
+if (root.empty())
+    root = srv.getRoot();
 if (!resolvePath(root, req.path, dirPath) || !isDirectory(dirPath))
 {
     buildError(res, 404);
@@ -2255,7 +2258,7 @@ Estrutura: `Listener` = `{ fd, port, vector<ServerConfig> configs }`, um por
 | Server | O que faz |
 |---|---|
 | `init()` | Por cada `ServerConfig`: `FindListener(port)` reutiliza o fd se a porta já existe e só acrescenta o config à lista (é assim que dois `server {}` na mesma porta coexistem). Porta nova: `socket` → `setsockopt(SO_REUSEADDR)` → `fcntl(O_NONBLOCK)` → `bind` (`INADDR_ANY`) → `listen(SOMAXCONN)` → `Listener` + `pollfd` POLLIN |
-| `run()` | `while (g_running)`: `enablePollOut()` (liga/desliga POLLOUT conforme `getResponseReady()`) → `poll(-1)` → itera sobre um **snapshot** de `_pollfds.size()` (o `acceptClient` faz `push_back` durante o ciclo) → POLLIN: fd de servidor ? `acceptClient` : `handleRead`; POLLOUT → `handleWrite` → `removeClients()`. Nota: `poll` devolver −1 **lança** também no SIGINT (`"Process finished by SIGINT"`), por isso Ctrl-C sai pelo `catch` do `main` com −1 |
+| `run()` | `while (g_running)`: `enablePollOut()` (liga/desliga POLLOUT conforme `getResponseReady()`) → `poll(-1)` → itera sobre um **snapshot** de `_pollfds.size()` (o `acceptClient` faz `push_back` durante o ciclo) → POLLIN: `acceptClient` para um fd de servidor e `handleRead` para um cliente; POLLOUT → `handleWrite` → `removeClients()`. Nota: `poll` devolver −1 **lança** também no SIGINT (`"Process finished by SIGINT"`), por isso Ctrl-C sai pelo `catch` do `main` com −1 |
 | `acceptClient(fd)` | `accept` → `fcntl(O_NONBLOCK)` → encontra o `Listener` pelo fd (senão lança `"Listener not found"`) → `Client(fd, listener)` + `pollfd` POLLIN |
 | `handleRead(client)` | `recv` 4KB → `appendRequest` → **um `Request` novo por `recv`** (entre chamadas só persiste `Client::_requestBuffer`) → `checkHeader` → CL+TE juntos → exceção → `readingBody` → `checkingBody_framing` / `checkingBody_chuncked` → `start_parsing` → dispatch → `response.toString()` + `appendResponse` + `setResponseReady(true)`. Exceção do parser → `Response::setError(400)` enviado logo, sem handler. `recv == 0` → `_removeClients`; `recv < 0` só imprime |
 | dispatch (inline em `handleRead`) | Escolhe a `Locations` de **prefixo mais longo** com fronteira de `/`: `return` configurado → `RedirectHandler`; método fora de `allow_methods` → `StaticHandler` (para produzir o 405); extensão CGI → `CGIHandler`; `GET`/`HEAD` → `StaticHandler`; `POST` → `UploadHandler`; `DELETE` → `DeleteHandler`; resto → `StaticHandler`. O `else` "sem location" (StaticHandler com `Locations()` default) é código morto na prática: sem locations, `Request::MethodParsing` já lançou `Location not found` → 400 |

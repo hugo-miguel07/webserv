@@ -263,8 +263,9 @@ Handler::e_status StaticHandler::handle(const Request &req, Response &res,
         return (notAllowed(res, loc));          // 405 + Allow
 
     // 2. root efetivo + caminho seguro
-    const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                    : loc.getRoot();
+    std::string root = loc.getRoot();
+    if (root.empty())
+        root = srv.getRoot();
     std::string filePath;
     if (!resolvePath(root, req.path, filePath))
     {

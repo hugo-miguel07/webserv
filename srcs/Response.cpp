@@ -99,7 +99,10 @@ void Response::clear()
 void Response::setStatus(int code, const std::string &reason)
 {
     statusCode = code;
-    reasonPhrase = reason.empty() ? getReasonPhrase(code) : reason;
+    if (reason.empty())
+        reasonPhrase = getReasonPhrase(code);
+    else
+        reasonPhrase = reason;
 }
 
 void Response::setHeader(const std::string &name, const std::string &value)
@@ -144,8 +147,9 @@ void Response::setError(int code, const std::string &customBody)
 
 std::string Response::toString() const
 {
-    std::string reason = reasonPhrase.empty()
-                         ? getReasonPhrase(statusCode) : reasonPhrase;
+    std::string reason = reasonPhrase;
+    if (reason.empty())
+        reason = getReasonPhrase(statusCode);
 
     std::ostringstream out;
     out << "HTTP/1.1 " << statusCode << " " << reason << "\r\n";

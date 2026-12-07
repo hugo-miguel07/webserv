@@ -37,9 +37,11 @@
                 const message = (await response.text()).trim();
 
                 if (!response.ok) {
-                    uploadStatus.textContent = message
-                        ? `Upload failed (HTTP ${response.status}): ${message}`
-                        : `Upload failed (HTTP ${response.status}).`;
+                    if (message) {
+                        uploadStatus.textContent = `Upload failed (HTTP ${response.status}): ${message}`;
+                    } else {
+                        uploadStatus.textContent = `Upload failed (HTTP ${response.status}).`;
+                    }
                     return;
                 }
 

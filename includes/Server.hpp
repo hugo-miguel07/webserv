@@ -6,7 +6,6 @@
 #include "Listener.hpp"
 #include "Locations.hpp"
 #include "Request.hpp"
-#include <ctime>
 
 class Server
 {
@@ -14,7 +13,6 @@ private:
     std::vector<int>            _server_fds;
     std::vector<Client>         _clients;
     std::map<int, Request>       _requests;
-    std::map<int, std::time_t>   _drainingClients;
     std::vector<struct pollfd>  _pollfds;
     std::vector<int>            _removeClients;
     Config                      _config;
@@ -32,8 +30,6 @@ public:
 private:
     Listener* FindListener(int port);
     bool isServerFd(int fd);
-    Locations findLocation(const ServerConfig &config, const std::string &path,
-                           const std::string &method) const;
     void handleRead(Client &client);
     void handleWrite(Client &client);
     void removeClients();

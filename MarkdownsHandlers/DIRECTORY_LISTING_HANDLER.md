@@ -88,8 +88,9 @@ Quando o router chama `handle()` diretamente (sem passar pelo
 `StaticHandler`), a resolução defensiva continua lá:
 
 ```cpp
-const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                : loc.getRoot();
+std::string root = loc.getRoot();
+if (root.empty())
+    root = srv.getRoot();
 if (!resolvePath(root, req.path, dirPath) || !isDirectory(dirPath))
 {
     buildError(res, 404);

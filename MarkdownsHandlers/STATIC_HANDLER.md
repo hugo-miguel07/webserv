@@ -71,8 +71,9 @@ HANDLER_BASE.md §4 estava errado e já foi corrigido lá também.
 ## 3. Root — override da location com fallback para o server
 
 ```cpp
-const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                : loc.getRoot();
+std::string root = loc.getRoot();
+if (root.empty())
+    root = srv.getRoot();
 ```
 
 Semântica nginx: a location **herda** o root do server a menos que

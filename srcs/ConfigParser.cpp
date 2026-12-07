@@ -351,7 +351,9 @@ ServerConfig ConfigParser::parseServerInfo(const std::vector<Token>& tokens, siz
     }
     if (bracket_count != 0)
     {
-        size_t error_line = tokens.empty() ? 1 : tokens.back().line;
+        size_t error_line = 1;
+        if (!tokens.empty())
+            error_line = tokens.back().line;
         throw std::runtime_error("Missing '}' for server (line: " + to_string(error_line) + ")");
     }
     std::vector<Locations> locs = _serv.getLocations();
