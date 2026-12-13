@@ -32,7 +32,7 @@ class Request: public Client {
         std::map<std::string, std::string>  _requestLine;
 
         std::vector<ServerConfig>   _parsedServers;
-        
+
     public:
 
         std::string method;
@@ -51,14 +51,12 @@ class Request: public Client {
         std::string getHeader(const std::string &name) const;
         const ServerConfig &getServerConfig() const;
 
-        /*Checkers*/
         bool    checkHeader(const std::string& requestBuffer);
         void    readingBody(const std::string& requestBuffer);
         bool    checkingBody_framing(const std::string& requestBuffer);
         bool    checkingBody_chuncked(const std::string& requestBuffer,
                                      size_t maxBodySize = static_cast<size_t>(-1));
 
-        /*Parsing*/
         void    start_parsing(const std::string& requestBuffer);
         void    QueryParsing(std::string requestTarget);
         void    RequestLineParsing(const std::string& requestBuffer);

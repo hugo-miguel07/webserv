@@ -1,7 +1,6 @@
 #include "RedirectHandler.hpp"
 #include <sstream>
 
-
 RedirectHandler::RedirectHandler() {}
 
 RedirectHandler::~RedirectHandler() {}
@@ -16,7 +15,6 @@ Handler::e_status RedirectHandler::handle(const Request &req, Response &res,
     int code = 0;
     std::string target;
 
-    // Find the configured return entry.
     for (std::map<int, std::string>::const_iterator it = returnMap.begin(); it != returnMap.end(); ++it)
     {
         code = it->first;

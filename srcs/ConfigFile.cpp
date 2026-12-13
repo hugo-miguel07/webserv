@@ -36,8 +36,7 @@ void ConfigFile::read_and_append(const std::string& filename)
     close(_fd);
 
     this->_inputText = file_input;
-    // CONFIG FILE PRINTING DEBUG
-    // std::cout << this->_inputText << "\n";
+
 }
 
 std::string& ConfigFile::get_str()

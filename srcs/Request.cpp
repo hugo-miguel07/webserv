@@ -270,7 +270,6 @@ bool Request::checkingBody_chuncked(const std::string& buffer, size_t maxBodySiz
                 throw std::runtime_error("Invalid chunk size");
             }
 
-            // Check the announced payload before waiting for the chunk data.
             if (chunk_size > maxBodySize - _chunkTotal)
                 throw 413;
             _chunkTotal += chunk_size;

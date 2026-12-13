@@ -191,8 +191,7 @@ Locations ConfigParser::handleLocation(const std::vector<Token> &tokens, size_t 
     }
     else
         throw std::runtime_error("Unexpected token '" + tokens[i].content + "' expecting -> '}' (Line " + to_string(tokens[i].line) + ")");
-    // debugLocations();
-    
+
     bool allowsPost = false;
     std::vector<std::string> methods = _loc.getAllowedMethods();
     for (size_t i = 0; i < methods.size(); ++i)
@@ -278,7 +277,6 @@ void ConfigParser::debugServers()
     for (std::map<int, std::string>::iterator it = errorPages.begin(); it != errorPages.end(); ++it)
         std::cout << it->first << " = " << it->second << std::endl;
 }
-
 
 ServerConfig ConfigParser::parseServerInfo(const std::vector<Token>& tokens, size_t &i)
 {
@@ -366,7 +364,7 @@ ServerConfig ConfigParser::parseServerInfo(const std::vector<Token>& tokens, siz
     }
     if (_serv.getRoot() == "" && mainPath.getRoot() == "")
         throw (std::runtime_error("Can not start the server without a root set"));
-    // debugServers();    
+
     return (_serv);
 }
 
@@ -601,7 +599,7 @@ void ConfigParser::handleReturnDirective(const std::vector<Token>& tokens, size_
         if (nb < 100 || nb > 599)
             throw std::runtime_error("Invalid HTTP status code on return directive (line: " + to_string(tokens[i].line) + ")");
     }
-    else 
+    else
         throw std::runtime_error("Invalid HTTP status code on return directive (line: " + to_string(tokens[i].line) + ")");
     if (i + 1 < tSize && tokens[i + 1].content != ";")
     {

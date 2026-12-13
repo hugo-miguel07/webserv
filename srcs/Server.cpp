@@ -6,13 +6,12 @@
 #include "DeleteHandler.hpp"
 #include "RedirectHandler.hpp"
 #include "CGIHandler.hpp"
-#include <cerrno>
 
 Server::Server(const Config &config) : _config(config) {}
 
 Server::~Server() { this->shut_down(); }
 
-bool Server::init() 
+bool Server::init()
 {
     const std::vector<ServerConfig>& servers = _config.getServers();
     for (std::vector<ServerConfig>::const_iterator it = servers.begin(); it != servers.end(); ++it)
@@ -116,7 +115,7 @@ void Server::run()
         for (size_t i = 0; i < size; i++)
         {
             if (_pollfds[i].revents & POLLIN)
-            {  
+            {
                 if (isServerFd(_pollfds[i].fd))
                     Server::acceptClient(_pollfds[i].fd);
                 else
@@ -176,7 +175,6 @@ void Server::handleRead(Client &client)
         return;
     }
 
-    // Discard rejected input after sending 413 instead of resetting the socket.
     if (_drainingClients.count(client.getFd()) != 0)
         return;
 
@@ -257,7 +255,6 @@ void Server::handleRead(Client &client)
             selected_handler = &delete_handler;
         }
 
-        // Handlers must enforce the same limit as request framing.
         ServerConfig handler_config = server_config;
         handler_config.setBodySize(max_body_size);
         const Handler::e_status handler_status =
@@ -338,8 +335,7 @@ void Server::handleWrite(Client &client)
         Server::disablePollOut(client.getFd());
         if (_drainingClients.count(client.getFd()) != 0)
         {
-            // FIN makes the response readable immediately; keep receiving briefly
-            // so bytes already in flight cannot turn the close into a TCP reset.
+
             shutdown(client.getFd(), SHUT_WR);
             _drainingClients[client.getFd()] = std::time(NULL) + 2;
             std::string empty;
@@ -420,8 +416,8 @@ Listener* Server::FindListener(int port)
     return (NULL);
 }
 
-void Server::shut_down() 
-{ 
+void Server::shut_down()
+{
     for (std::vector<Client>::iterator it = _clients.begin(); it != _clients.end(); ++it)
     {
         if (it->getFd() != -1)
@@ -433,7 +429,7 @@ void Server::shut_down()
     this->_clients.clear();
     _requests.clear();
     _drainingClients.clear();
-    
+
     for (std::vector<struct pollfd>::iterator it = _pollfds.begin(); it != _pollfds.end(); ++it)
     {
         if (it->fd != -1)

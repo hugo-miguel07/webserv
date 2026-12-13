@@ -5,8 +5,6 @@
 #include <cctype>
 #include <sys/stat.h>
 
-namespace
-{
 const size_t CACHE_MAX_ENTRIES = 32;
 const size_t CACHE_MAX_FILE_SIZE = 256u * 1024u;
 
@@ -16,10 +14,9 @@ struct CachedFile
     std::string content;
 };
 
-// Shared by the short-lived handlers; at most 8 MiB of file contents.
-std::map<std::string, CachedFile> fileCache;
+static std::map<std::string, CachedFile> fileCache;
 
-bool sameFile(const struct stat &a, const struct stat &b)
+static bool sameFile(const struct stat &a, const struct stat &b)
 {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino
         && a.st_size == b.st_size && a.st_mode == b.st_mode
@@ -31,8 +28,6 @@ bool sameFile(const struct stat &a, const struct stat &b)
 #endif
         ;
 }
-}
-
 
 StaticHandler::StaticHandler() {}
 
@@ -61,12 +56,11 @@ Handler::e_status StaticHandler::handle(const Request &req, Response &res,
         return (DONE);
     }
 
-    // A cached regular file needs one metadata check, without reopening it.
     if (serveCachedFile(filePath, req, res))
         return (DONE);
     const std::vector<std::string> indexes = loc.getIndexes().empty()
         ? srv.getIndex() : loc.getIndexes();
-    // With several indexes, preserve their priority by checking them in order.
+
     if (!req.path.empty() && req.path[req.path.size() - 1] == '/'
         && indexes.size() == 1)
     {
@@ -100,7 +94,7 @@ Handler::e_status StaticHandler::handle(const Request &req, Response &res,
         if (loc.getAutoIndex())
             return (serveDirectoryListing(req, res, filePath, loc));
 
-        buildError(res, 403);
+        buildError(res, 404);
         return (DONE);
     }
 
@@ -110,7 +104,6 @@ Handler::e_status StaticHandler::handle(const Request &req, Response &res,
     buildError(res, 404);
     return (DONE);
 }
-
 
 Handler::e_status StaticHandler::serveFile(const std::string &filePath,
                                            const Request &req,
@@ -228,7 +221,6 @@ Handler::e_status StaticHandler::serveDirectoryListing(const Request &req,
     }
     return (lister.serve(res, dirPath, req.path, allowDelete));
 }
-
 
 const char *StaticHandler::guessContentType(const std::string &filePath) const
 {

@@ -4,7 +4,7 @@
 class Tokenize
 {
 private:
-    
+
 public:
     Tokenize();
     ~Tokenize();
@@ -14,4 +14,3 @@ public:
 };
 
 bool isSpace(char c);
-

@@ -2,8 +2,6 @@
 #include <sstream>
 #include <ctime>
 
-namespace
-{
 struct StatusPhrase
 {
     int         code;
@@ -30,7 +28,7 @@ const StatusPhrase k_phrases[] =
 
 const size_t k_phraseCount = sizeof(k_phrases) / sizeof(k_phrases[0]);
 
-std::string toLower(const std::string &s)
+static std::string toLower(const std::string &s)
 {
     std::string out(s);
     for (size_t i = 0; i < out.size(); ++i)
@@ -38,7 +36,7 @@ std::string toLower(const std::string &s)
     return out;
 }
 
-bool hasHeader(const std::map<std::string, std::string> &headers,
+static bool hasHeader(const std::map<std::string, std::string> &headers,
                const std::string &name)
 {
     std::string lower = toLower(name);
@@ -51,14 +49,14 @@ bool hasHeader(const std::map<std::string, std::string> &headers,
     return false;
 }
 
-std::string numberToString(size_t n)
+static std::string numberToString(size_t n)
 {
     std::ostringstream out;
     out << n;
     return out.str();
 }
 
-std::string httpDate()
+static std::string httpDate()
 {
     char buf[64];
     std::time_t now = std::time(NULL);
@@ -69,7 +67,7 @@ std::string httpDate()
     return std::string(buf);
 }
 
-std::string defaultErrorBody(int code)
+static std::string defaultErrorBody(int code)
 {
     std::string phrase = Response::getReasonPhrase(code);
     std::ostringstream out;
@@ -79,9 +77,6 @@ std::string defaultErrorBody(int code)
         << "</body>\r\n</html>\r\n";
     return out.str();
 }
-
-}
-
 
 Response::Response() : statusCode(200), reasonPhrase("OK") {}
 
@@ -94,7 +89,6 @@ void Response::clear()
     headers.clear();
     body.clear();
 }
-
 
 void Response::setStatus(int code, const std::string &reason)
 {
@@ -116,7 +110,6 @@ bool Response::hasLocation() const
 {
     return (hasHeader(headers, "Location"));
 }
-
 
 std::string Response::getReasonPhrase(int code)
 {
@@ -140,7 +133,6 @@ void Response::setError(int code, const std::string &customBody)
     headers["Content-Type"] = "text/html";
     headers["Content-Length"] = numberToString(body.size());
 }
-
 
 std::string Response::toString() const
 {

@@ -11,7 +11,7 @@ private:
     std::vector<std::string> _serverNames;
     std::vector<Locations> _locations;
     std::map<int, std::string> _errorPages;
-    
+
 public:
     ServerConfig();
     ~ServerConfig();
@@ -33,8 +33,7 @@ public:
     void setHost(const std::string& host);
     void setIndex(const std::string& index);
     void setServerName(const std::string& name);
-    void setLocations(); //??????
+    void setLocations();
     void setErrorPages(const int& key, const std::string& value);
 
-    //location
 };

@@ -5,7 +5,6 @@ Handler::Handler() {}
 
 Handler::~Handler() {}
 
-
 void Handler::buildError(Response &res, int statusCode) const
 {
     res.clear();
@@ -72,7 +71,6 @@ bool Handler::isMethodAllowed(const Request &req, const Locations &loc) const
     }
     return false;
 }
-
 
 Handler::e_status Handler::notAllowed(Response &res, const Locations &loc) const
 {

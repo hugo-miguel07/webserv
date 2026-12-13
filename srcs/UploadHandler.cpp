@@ -2,7 +2,6 @@
 #include <fstream>
 #include <cctype>
 
-
 UploadHandler::UploadHandler() {}
 
 UploadHandler::~UploadHandler() {}
@@ -92,7 +91,6 @@ Handler::e_status UploadHandler::handle(const Request &req, Response &res,
     return (DONE);
 }
 
-
 bool UploadHandler::isBodyTooLarge(const Request &req,
                                    const ServerConfig &srv) const
 {
@@ -130,7 +128,6 @@ bool UploadHandler::saveFile(const std::string &storeDir,
         return false;
     return true;
 }
-
 
 std::string UploadHandler::getBoundary(const Request &req) const
 {

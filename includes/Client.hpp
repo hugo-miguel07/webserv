@@ -35,7 +35,6 @@ public:
     void                setConfig(const ServerConfig& config);
     const ServerConfig& getConfig() const;
 
-
     bool                requestComplete();
 
 };

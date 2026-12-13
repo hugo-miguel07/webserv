@@ -53,7 +53,6 @@ static std::string trimCopy(const std::string &s)
     return (s.substr(b, e - b + 1));
 }
 
-// A CGI can write output before reading all its input.
 static bool communicateCgi(int &inputFd, int &outputFd,
                            const std::string &input, std::string &output,
                            time_t deadline, bool &timedOut, bool &tooBig)
@@ -66,28 +65,21 @@ static bool communicateCgi(int &inputFd, int &outputFd,
             closeEnd(inputFd);
         if (inputFd < 0 && outputFd < 0)
             break;
-        const int left = static_cast<int>(deadline - nowMs());
-        if (left <= 0)
+        bool progress = false;
+        if (inputFd >= 0)
         {
-            timedOut = true;
-            return false;
+            const size_t remaining = input.size() - sent;
+            const size_t count = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+            const ssize_t n = write(inputFd, input.data() + sent, count);
+            if (n > 0)
+            {
+                sent += static_cast<size_t>(n);
+                progress = true;
+            }
+            else if (n < 0 && outputFd < 0)
+                return false;
         }
-        struct pollfd fds[2];
-        fds[0].fd = inputFd;
-        fds[0].events = POLLOUT;
-        fds[0].revents = 0;
-        fds[1].fd = outputFd;
-        fds[1].events = POLLIN;
-        fds[1].revents = 0;
-        const int ready = poll(fds, 2, left);
-        if (ready < 0)
-            continue;
-        if (ready <= 0)
-        {
-            timedOut = ready == 0;
-            return false;
-        }
-        if (fds[1].revents & (POLLIN | POLLHUP))
+        if (outputFd >= 0)
         {
             const ssize_t n = read(outputFd, buffer, sizeof(buffer));
             if (n > 0)
@@ -98,26 +90,23 @@ static bool communicateCgi(int &inputFd, int &outputFd,
                     return false;
                 }
                 output.append(buffer, static_cast<size_t>(n));
+                progress = true;
             }
             else if (n == 0)
+            {
                 closeEnd(outputFd);
-            else
-                return false;
+                progress = true;
+            }
         }
-        if (fds[1].revents & (POLLERR | POLLNVAL))
-            return false;
-        if (fds[0].revents & POLLOUT)
+        if (inputFd < 0 && outputFd < 0)
+            break;
+        if (nowMs() >= deadline)
         {
-            const size_t remaining = input.size() - sent;
-            const size_t count = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
-            const ssize_t n = write(inputFd, input.data() + sent, count);
-            if (n > 0)
-                sent += static_cast<size_t>(n);
-            else if (n <= 0)
-                return false;
-        }
-        if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))
+            timedOut = true;
             return false;
+        }
+        if (!progress)
+            usleep(1000);
     }
     return sent == input.size();
 }
@@ -178,6 +167,11 @@ static bool parseCgiOutput(const std::string &raw, Response &res)
         else if (lowerName == "location")
         {
             res.setHeader("Location", value);
+        }
+        else if (lowerName == "content-length"
+                 || lowerName == "transfer-encoding")
+        {
+            continue;
         }
         else
         {
@@ -255,8 +249,6 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
         return (DONE);
     }
 
-    // Extension locations dispatch a URI to an executable; the URI need not
-    // name a file. Prefix locations still require an actual script.
     const bool extensionRoute = !loc.getPath().empty() && loc.getPath()[0] == '.';
     if (!extensionRoute && !isFile(scriptPath))
     {
@@ -264,7 +256,6 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
         return (DONE);
     }
 
-    // Use first part of cgi_path as interpreter, or default to the script extension
     const std::string interpreter = loc.getCgiPath();
     if (interpreter.empty())
     {
@@ -299,27 +290,30 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
         kill(_cgiPid, SIGKILL);
 
     int status = 0;
-    int exitCode = 0;
+    int exitCode = 1;
+    bool reaped = false;
     for (;;)
     {
         pid_t r = waitpid(_cgiPid, &status, WNOHANG);
         if (r == _cgiPid)
+        {
+            reaped = true;
             break;
+        }
         if (r < 0)
             break;
         if (nowMs() > deadline)
         {
             timedOut = true;
             kill(_cgiPid, SIGKILL);
-            waitpid(_cgiPid, &status, 0);
+            if (waitpid(_cgiPid, &status, 0) == _cgiPid)
+                reaped = true;
             break;
         }
         usleep(20000);
     }
-    if (WIFEXITED(status))
-        exitCode = WEXITSTATUS(status);
-    else if (!timedOut)
-        exitCode = 1;
+    if (reaped)
+        exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
     _cgiPid = -1;
 
     if (timedOut)
@@ -347,7 +341,7 @@ bool CGIHandler::isScript(const std::string &filePath,
                           const std::vector<std::string> &cgiExtensions) const
 {
     if (cgiExtensions.empty())
-        return (false);
+        return (true);
 
     size_t dot = filePath.rfind('.');
     if (dot == std::string::npos)
@@ -442,9 +436,12 @@ bool CGIHandler::launch(const std::string &scriptPath,
         return (false);
     }
 
+    char **envp = buildEnv(interpreter, scriptPath, req, scriptName);
+
     pid_t pid = fork();
     if (pid < 0)
     {
+        freeEnv(envp);
         closePipePair(_stdinPipe);
         closePipePair(_stdoutPipe);
         return (false);
@@ -460,17 +457,22 @@ bool CGIHandler::launch(const std::string &scriptPath,
         close(_stdoutPipe[0]);
         close(_stdoutPipe[1]);
 
+        long maxFd = sysconf(_SC_OPEN_MAX);
+        if (maxFd < 0 || maxFd > 4096)
+            maxFd = 4096;
+        for (long fd = 3; fd < maxFd; ++fd)
+            close(static_cast<int>(fd));
+
         char *argv[3];
         argv[0] = const_cast<char *>(interpreter.c_str());
         argv[1] = const_cast<char *>(scriptPath.c_str());
         argv[2] = NULL;
 
-        char **envp = buildEnv(interpreter, scriptPath, req, scriptName);
         execve(interpreter.c_str(), argv, envp);
-        freeEnv(envp);
         _exit(127);
     }
 
+    freeEnv(envp);
     _cgiPid = pid;
     closeEnd(_stdinPipe[0]);
     closeEnd(_stdoutPipe[1]);

@@ -1,12 +1,9 @@
 #include "DeleteHandler.hpp"
 #include <cstdio>
 #include <cstring>
-#include <errno.h>
+#include <dirent.h>
 
-namespace
-{
-
-int hexValue(char c)
+static int hexValue(char c)
 {
     if (c >= '0' && c <= '9')
         return (c - '0');
@@ -17,7 +14,7 @@ int hexValue(char c)
     return (-1);
 }
 
-bool decodeQueryFilename(const std::string &query, std::string &filename)
+static bool decodeQueryFilename(const std::string &query, std::string &filename)
 {
     const std::string prefix = "filename=";
     if (query.compare(0, prefix.size(), prefix) != 0
@@ -50,8 +47,25 @@ bool decodeQueryFilename(const std::string &query, std::string &filename)
     return (!filename.empty() && filename != "." && filename != "..");
 }
 
+static bool directoryIsEmpty(const std::string &path)
+{
+    DIR *dir = opendir(path.c_str());
+    if (dir == NULL)
+        return (false);
+    bool empty = true;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL)
+    {
+        const std::string name(entry->d_name);
+        if (name != "." && name != "..")
+        {
+            empty = false;
+            break;
+        }
+    }
+    closedir(dir);
+    return (empty);
 }
-
 
 DeleteHandler::DeleteHandler() {}
 
@@ -121,9 +135,11 @@ Handler::e_status DeleteHandler::handle(const Request &req, Response &res,
             buildError(res, 404);
             return (DONE);
         }
-        errno = 0;
         if (!removeFile(filePath))
-            return (deleteError(res, errno));
+        {
+            buildError(res, 500);
+            return (DONE);
+        }
         res.clear();
         res.setStatus(204, "No Content");
         return (DONE);
@@ -137,18 +153,27 @@ Handler::e_status DeleteHandler::handle(const Request &req, Response &res,
 
     if (isFile(filePath))
     {
-        errno = 0;
         if (!removeFile(filePath))
-            return (deleteError(res, errno));
+        {
+            buildError(res, 500);
+            return (DONE);
+        }
         res.clear();
         res.setStatus(204, "No Content");
         return (DONE);
     }
     if (isDirectory(filePath))
     {
-        errno = 0;
+        if (!directoryIsEmpty(filePath))
+        {
+            buildError(res, 409);
+            return (DONE);
+        }
         if (!removeDirectory(filePath))
-            return (deleteError(res, errno));
+        {
+            buildError(res, 500);
+            return (DONE);
+        }
         res.clear();
         res.setStatus(204, "No Content");
         return (DONE);
@@ -158,7 +183,6 @@ Handler::e_status DeleteHandler::handle(const Request &req, Response &res,
     return (DONE);
 }
 
-
 bool DeleteHandler::removeFile(const std::string &path) const
 {
     return (std::remove(path.c_str()) == 0);
@@ -167,29 +191,4 @@ bool DeleteHandler::removeFile(const std::string &path) const
 bool DeleteHandler::removeDirectory(const std::string &path) const
 {
     return (rmdir(path.c_str()) == 0);
-}
-
-Handler::e_status DeleteHandler::deleteError(Response &res, int err) const
-{
-    int code;
-    switch (err)
-    {
-        case EACCES:
-        case EPERM:
-        case EROFS:
-            code = 403;
-            break;
-        case ENOENT:
-            code = 404;
-            break;
-        case ENOTEMPTY:
-        case EEXIST:
-            code = 409;
-            break;
-        default:
-            code = 500;
-            break;
-    }
-    buildError(res, code);
-    return (DONE);
 }

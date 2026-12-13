@@ -1,14 +1,11 @@
-# ================================= NAME =================================== #
 
 NAME = webserv
 
-# =============================== DIRECTORIES =============================== #
 
 SRCDIR		= srcs/
 OBJDIR		= objs/
 INCDIR		= includes/
 
-# ================================= FILES =================================== #
 
 SRC_FILES	= main.cpp Client.cpp Server.cpp Config.cpp ServerConfig.cpp Locations.cpp ConfigFile.cpp ConfigParser.cpp \
 				Request.cpp Response.cpp trim.cpp Tokenize.cpp Listener.cpp \
@@ -17,12 +14,10 @@ SRC_FILES	= main.cpp Client.cpp Server.cpp Config.cpp ServerConfig.cpp Locations
 			
 
 SRC = $(addprefix $(SRCDIR), $(SRC_FILES))
-# ================================ OBJECTS =================================== #
 
 OBJS = $(addprefix $(OBJDIR), $(SRC:$(SRCDIR)%.cpp=%.o))
 DEPS = $(OBJS:.o=.d)
 
-# =============================== COMPILER ================================== #
 
 CC				= c++
 CFLAGS			= -Wall -Wextra -Werror -std=c++98 -g
@@ -31,7 +26,6 @@ INCLUDES		= -I$(INCDIR)
 RM				= rm -f
 MAKE			= make
 
-# ================================= COLORS =================================== #
 
 DEF_COLOR	= \033[0;39m
 GRAY		= \033[0;90m
@@ -45,25 +39,21 @@ MAGENTA		= \033[0;95m
 CYAN		= \033[0;96m
 WHITE		= \033[0;97m
 
-# ================================= RULES ==================================== #
 
 all: $(NAME)
 
 -include $(DEPS)
 
-# --------------------------------- Targets ---------------------------------- #
 $(NAME): $(OBJS)
 	@echo "$(YELLOW)Linking $(NAME)...$(DEF_COLOR)"
 	@$(CC) $(CFLAGS) $(OBJS) -o $(NAME)
 	@echo "$(GREEN)✓ $(NAME) created successfully!$(DEF_COLOR)"
 
-# ----------------------------- Object Files -------------------------------- #
 $(OBJDIR)%.o: $(SRCDIR)%.cpp
 	@mkdir -p $(dir $@)
 	@echo "$(CYAN)Compiling $<...$(DEF_COLOR)"
 	@$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) -c $< -o $@
 
-# ------------------------------ Clean Rules -------------------------------- #
 clean:
 	@echo "$(RED)Cleaning object files...$(DEF_COLOR)"
 	@rm -rf $(OBJDIR)
@@ -85,5 +75,4 @@ r: reclear
 v: reclear
 	valgrind --leak-check=full  --track-origins=yes --show-leak-kinds=all --track-fds=yes ./$(NAME) configurations/config.config
 
-# ------------------------------- Phony Targets ----------------------------- #
 .PHONY: all clean fclean re

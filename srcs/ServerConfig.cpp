@@ -87,7 +87,7 @@ Locations ServerConfig::findLocation(const std::string& path, const std::string&
             continue;
         if (pattern[0] == '.')
         {
-            // Extension rules execute CGI for POST; GET keeps its prefix route.
+
             if (method == "POST" && path.size() >= pattern.size()
                 && path.compare(path.size() - pattern.size(), pattern.size(), pattern) == 0
                 && (extension_match == _locations.size()
@@ -121,4 +121,3 @@ Locations ServerConfig::findLocation(const std::string& path, const std::string&
         throw 404;
     return _locations[prefix_match];
 }
-

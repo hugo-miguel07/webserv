@@ -14,6 +14,4 @@ private:
     bool    removeFile(const std::string &path) const;
 
     bool    removeDirectory(const std::string &path) const;
-
-    e_status deleteError(Response &res, int err) const;
 };

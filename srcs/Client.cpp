@@ -87,6 +87,3 @@ void Client::setConfig(const ServerConfig& config)
 {
     _config = &config;
 }
-
-
-

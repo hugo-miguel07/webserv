@@ -14,17 +14,17 @@ void Locations::setBodySize(size_t bodySize)
     _maxBodySize = bodySize;
 }
 
-std::string Locations::getPath() const 
+std::string Locations::getPath() const
 {
     return (_path);
 }
 
-std::string Locations::getRoot() const 
+std::string Locations::getRoot() const
 {
     return (_root);
 }
 
-std::string Locations::getUploadStore() const 
+std::string Locations::getUploadStore() const
 {
     return (_uploadStore);
 }
@@ -131,4 +131,3 @@ void Locations::erase()
     _allowed_methods.clear();
     _return.clear();
 }
-

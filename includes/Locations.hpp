@@ -3,12 +3,12 @@
 class Locations
 {
 private:
-    std::string _path; 
-    std::string _root; 
-    std::string _uploadStore; 
+    std::string _path;
+    std::string _root;
+    std::string _uploadStore;
     std::string _cgiExtension;
     std::string _cgiPath;
-    size_t _maxBodySize; // Zero inherits the server limit.
+    size_t _maxBodySize;
     bool         _autoindex;
     std::vector<std::string> _allowed_methods;
     std::vector<std::string> _indexes;
@@ -42,5 +42,3 @@ public:
     void setIndex(const std::string& index);
     void setReturn(const int &returnCode, const std::string& returnTarget);
 };
-
-

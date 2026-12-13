@@ -26,7 +26,6 @@ public:
     void                      debugLocations();
     void                      debugServers();
 
-    //DIRECTIVE HANDLERS
     void handleListenDirective(const std::vector<Token>& tokens, size_t &i);
     void handleRootDirective(const std::vector<Token>& tokens, size_t &i, bool is_location);
     void handleIndexDirective(const std::vector<Token>& tokens, size_t &i, bool is_location);
@@ -40,7 +39,5 @@ public:
     void handleUploadStoreDirective(const std::vector<Token>& tokens, size_t &i);
     void handleCgiExtensionDirective(const std::vector<Token>& tokens, size_t &i);
     void handleCgiPathDirective(const std::vector<Token>& tokens, size_t &i);
-
-
 
 };

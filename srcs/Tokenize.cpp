@@ -89,13 +89,12 @@ std::vector<Token> Tokenize::tokenize(const std::string& input) const
             temp_storage += c;
     }
     if (!temp_storage.empty())
-    {   
+    {
         Token token;
         token.content = temp_storage;
         token.line = line;
         storage.push_back(token);
     }
-    // TOKENS DEBUG
-    // Tokenize::debug(storage);
+
     return (storage);
 }

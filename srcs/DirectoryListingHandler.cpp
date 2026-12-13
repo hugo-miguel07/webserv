@@ -3,7 +3,6 @@
 #include <cctype>
 #include <dirent.h>
 
-
 DirectoryListingHandler::DirectoryListingHandler() {}
 
 DirectoryListingHandler::~DirectoryListingHandler() {}
@@ -46,7 +45,6 @@ Handler::e_status DirectoryListingHandler::serve(Response &res,
     res.setBody(buildHtml(dirPath, urlPath, entries, allowDelete));
     return (DONE);
 }
-
 
 std::vector<std::string>
 DirectoryListingHandler::listEntries(const std::string &dirPath) const
