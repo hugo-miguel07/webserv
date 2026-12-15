@@ -77,7 +77,7 @@ Stop the server with `Ctrl+C`.
 Other configuration files:
 
 - `configurations/tester.config`: the setup used for the 42 tester (port 8081).
-- `configurations/config1.config`: a minimal example.
+- `configurations/config.config`: a minimal example.
 
 The server prints an error and exits if the file is missing, if the file is not
 valid, or if no `root` is set.

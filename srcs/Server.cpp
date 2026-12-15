@@ -6,6 +6,7 @@
 #include "DeleteHandler.hpp"
 #include "RedirectHandler.hpp"
 #include "CGIHandler.hpp"
+#include <algorithm>
 
 Server::Server(const Config &config) : _config(config) {}
 
@@ -81,12 +82,49 @@ void Server::enablePollOut()
     {
         if (isServerFd(_pollfds[i].fd))
             continue;
+        std::map<int, int>::const_iterator owner =
+            _cgiPipeOwners.find(_pollfds[i].fd);
+        if (owner != _cgiPipeOwners.end())
+        {
+            std::map<int, CGIJob>::const_iterator job =
+                _cgiJobs.find(owner->second);
+            if (job != _cgiJobs.end())
+                _pollfds[i].events = job->second.stdinFd == _pollfds[i].fd
+                    ? POLLOUT : POLLIN;
+            else
+                _pollfds[i].events = 0;
+            continue;
+        }
         Client *client = getClientById(_pollfds[i].fd);
         if (client && client->getResponseReady())
-            _pollfds[i].events = POLLOUT;
+            _pollfds[i].events |= POLLOUT;
         else
             _pollfds[i].events = POLLIN;
     }
+}
+
+bool Server::isCgiPipeFd(int fd) const
+{
+    return (_cgiPipeOwners.find(fd) != _cgiPipeOwners.end());
+}
+
+int Server::pollTimeoutMs() const
+{
+    int timeout = _drainingClients.empty() ? -1 : 1000;
+    const std::time_t now = CGIHandler::nowMs();
+    if (!_cgiJobs.empty() && (timeout < 0 || timeout > 100))
+        timeout = 100;
+    for (std::map<int, CGIJob>::const_iterator it = _cgiJobs.begin();
+         it != _cgiJobs.end(); ++it)
+    {
+        const std::time_t remaining = it->second.deadlineMs - now;
+        const int cgiTimeout = remaining <= 0 ? 0
+            : remaining > 2147483647 ? 2147483647
+            : static_cast<int>(remaining);
+        if (timeout < 0 || cgiTimeout < timeout)
+            timeout = cgiTimeout;
+    }
+    return (timeout);
 }
 
 void Server::run()
@@ -99,9 +137,11 @@ void Server::run()
             if (it->second != 0 && it->second <= now)
                 _removeClients.push_back(it->first);
         Server::removeClients();
+        Server::processCgiTimeouts();
+        Server::processCgiJobs();
+        Server::applyPollFdRemovals();
         Server::enablePollOut();
-        int ret = poll(_pollfds.data(), _pollfds.size(),
-                       _drainingClients.empty() ? -1 : 1000);
+        int ret = poll(_pollfds.data(), _pollfds.size(), pollTimeoutMs());
         if (ret == -1)
         {
             if (g_running)
@@ -114,25 +154,31 @@ void Server::run()
         size_t size = _pollfds.size();
         for (size_t i = 0; i < size; i++)
         {
-            if (_pollfds[i].revents & POLLIN)
+            const int fd = _pollfds[i].fd;
+            const short revents = _pollfds[i].revents;
+            if (isServerFd(fd) && (revents & POLLIN))
             {
-                if (isServerFd(_pollfds[i].fd))
-                    Server::acceptClient(_pollfds[i].fd);
-                else
-                {
-                    Client *client = getClientById(_pollfds[i].fd);
-                    if (client)
-                        Server::handleRead(*client);
-                }
+                Server::acceptClient(fd);
             }
-            if (_pollfds[i].revents & POLLOUT)
+            else if (isCgiPipeFd(fd))
             {
-                Client *client = getClientById(_pollfds[i].fd);
-                if (client)
+                Server::handleCgiPipe(fd, revents);
+            }
+            else
+            {
+                Client *client = getClientById(fd);
+                if (!client)
+                    continue;
+                if (revents & POLLIN)
+                    Server::handleRead(*client);
+                if (revents & POLLOUT)
                     Server::handleWrite(*client);
             }
         }
         Server::removeClients();
+        Server::processCgiTimeouts();
+        Server::processCgiJobs();
+        Server::applyPollFdRemovals();
     }
 }
 
@@ -145,6 +191,7 @@ void Server::removeClients()
         for(std::vector<Client>::iterator it = _clients.begin(); it != _clients.end(); ++it)
             if (it->getFd() == *remove_it)
             {
+                cleanupCgiJob(it->getFd(), true);
                 close(it->getFd());
                 _requests.erase(it->getFd());
                 _drainingClients.erase(it->getFd());
@@ -163,18 +210,276 @@ void Server::removeClients()
     _removeClients.clear();
 }
 
+void Server::registerCgiJob(int clientFd, CGIJob &job)
+{
+    _cgiJobs[clientFd] = job;
+    if (job.stdinFd >= 0)
+    {
+        _cgiPipeOwners[job.stdinFd] = clientFd;
+        struct pollfd pfd;
+        pfd.fd = job.stdinFd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        _pollfds.push_back(pfd);
+    }
+
+    _cgiPipeOwners[job.stdoutFd] = clientFd;
+    struct pollfd pfd;
+    pfd.fd = job.stdoutFd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    _pollfds.push_back(pfd);
+}
+
+void Server::queuePollFdRemoval(int fd)
+{
+    if (fd < 0)
+        return;
+    if (std::find(_removePollFds.begin(), _removePollFds.end(), fd)
+        == _removePollFds.end())
+        _removePollFds.push_back(fd);
+}
+
+void Server::removePollFd(int fd)
+{
+    for (std::vector<struct pollfd>::iterator it = _pollfds.begin();
+         it != _pollfds.end(); ++it)
+    {
+        if (it->fd == fd)
+        {
+            _pollfds.erase(it);
+            return;
+        }
+    }
+}
+
+void Server::applyPollFdRemovals()
+{
+    for (std::vector<int>::iterator it = _removePollFds.begin();
+         it != _removePollFds.end(); ++it)
+        removePollFd(*it);
+    _removePollFds.clear();
+}
+
+void Server::cleanupCgiJob(int clientFd, bool terminate)
+{
+    std::map<int, CGIJob>::iterator it = _cgiJobs.find(clientFd);
+    if (it == _cgiJobs.end())
+        return;
+
+    CGIJob &job = it->second;
+    const int stdinFd = job.stdinFd;
+    const int stdoutFd = job.stdoutFd;
+    CGIHandler handler;
+    if (terminate || !job.childReaped)
+        handler.abort(job);
+    else
+    {
+        if (job.stdinFd >= 0)
+            close(job.stdinFd);
+        if (job.stdoutFd >= 0)
+            close(job.stdoutFd);
+        job.stdinFd = -1;
+        job.stdoutFd = -1;
+    }
+
+    if (stdinFd >= 0)
+    {
+        _cgiPipeOwners.erase(stdinFd);
+        removePollFd(stdinFd);
+    }
+    if (stdoutFd >= 0)
+    {
+        _cgiPipeOwners.erase(stdoutFd);
+        removePollFd(stdoutFd);
+    }
+    _cgiJobs.erase(it);
+}
+
+void Server::handleCgiPipe(int fd, short revents)
+{
+    std::map<int, int>::iterator owner = _cgiPipeOwners.find(fd);
+    if (owner == _cgiPipeOwners.end())
+    {
+        queuePollFdRemoval(fd);
+        return;
+    }
+
+    std::map<int, CGIJob>::iterator it = _cgiJobs.find(owner->second);
+    if (it == _cgiJobs.end())
+    {
+        _cgiPipeOwners.erase(owner);
+        queuePollFdRemoval(fd);
+        return;
+    }
+
+    CGIJob &job = it->second;
+    CGIHandler handler;
+    if (fd == job.stdinFd)
+    {
+        if (revents & (POLLERR | POLLHUP | POLLNVAL))
+        {
+            job.failed = true;
+            close(job.stdinFd);
+            job.stdinFd = -1;
+        }
+        else if (revents & POLLOUT)
+            handler.writeInput(job);
+
+        if (job.stdinFd < 0)
+        {
+            _cgiPipeOwners.erase(fd);
+            queuePollFdRemoval(fd);
+        }
+    }
+    else if (fd == job.stdoutFd)
+    {
+        if (revents & (POLLERR | POLLNVAL))
+        {
+            job.failed = true;
+            close(job.stdoutFd);
+            job.stdoutFd = -1;
+        }
+        else if (revents & (POLLIN | POLLHUP))
+            handler.readOutput(job);
+        if (job.stdoutFd < 0)
+        {
+            _cgiPipeOwners.erase(fd);
+            queuePollFdRemoval(fd);
+        }
+    }
+    else
+    {
+        _cgiPipeOwners.erase(owner);
+        queuePollFdRemoval(fd);
+    }
+
+    handler.reapChild(job);
+    if (job.failed || job.outputTooLarge)
+    {
+        const int stdinFd = job.stdinFd;
+        const int stdoutFd = job.stdoutFd;
+        handler.abort(job);
+        if (stdinFd >= 0)
+        {
+            _cgiPipeOwners.erase(stdinFd);
+            queuePollFdRemoval(stdinFd);
+        }
+        if (stdoutFd >= 0)
+        {
+            _cgiPipeOwners.erase(stdoutFd);
+            queuePollFdRemoval(stdoutFd);
+        }
+    }
+}
+
+void Server::processCgiTimeouts()
+{
+    const std::time_t now = CGIHandler::nowMs();
+    for (std::map<int, CGIJob>::iterator it = _cgiJobs.begin();
+         it != _cgiJobs.end(); ++it)
+    {
+        CGIJob &job = it->second;
+        if (now < job.deadlineMs
+            || (job.stdoutFd < 0 && job.childReaped))
+            continue;
+
+        job.timedOut = true;
+        const int stdinFd = job.stdinFd;
+        const int stdoutFd = job.stdoutFd;
+        CGIHandler handler;
+        handler.abort(job);
+        if (stdinFd >= 0)
+        {
+            _cgiPipeOwners.erase(stdinFd);
+            queuePollFdRemoval(stdinFd);
+        }
+        if (stdoutFd >= 0)
+        {
+            _cgiPipeOwners.erase(stdoutFd);
+            queuePollFdRemoval(stdoutFd);
+        }
+    }
+}
+
+void Server::processCgiJobs()
+{
+    for (std::map<int, CGIJob>::iterator it = _cgiJobs.begin();
+         it != _cgiJobs.end();)
+    {
+        CGIJob &job = it->second;
+        CGIHandler handler;
+        handler.reapChild(job);
+        if (job.failed || job.outputTooLarge)
+        {
+            const int stdinFd = job.stdinFd;
+            const int stdoutFd = job.stdoutFd;
+            handler.abort(job);
+            if (stdinFd >= 0)
+            {
+                _cgiPipeOwners.erase(stdinFd);
+                queuePollFdRemoval(stdinFd);
+            }
+            if (stdoutFd >= 0)
+            {
+                _cgiPipeOwners.erase(stdoutFd);
+                queuePollFdRemoval(stdoutFd);
+            }
+        }
+
+        if (!handler.isComplete(job))
+        {
+            ++it;
+            continue;
+        }
+
+        const int clientFd = it->first;
+        ++it;
+        Client *client = getClientById(clientFd);
+        if (client)
+        {
+            Response response;
+            handler.makeResponse(job, response);
+            queueResponse(*client, response);
+        }
+        cleanupCgiJob(clientFd, false);
+    }
+}
+
+void Server::queueResponse(Client &client, Response &response)
+{
+    if (response.statusCode == 413)
+        _drainingClients[client.getFd()] = 0;
+    client.clearRequestBuffer();
+    _requests.erase(client.getFd());
+    response.setHeader("Connection", "close");
+    std::string serialized_response = response.toString();
+    client.setResponseBuffer(serialized_response);
+    client.setResponseOffset(0);
+    client.setResponseReady(true);
+}
+
 void Server::handleRead(Client &client)
 {
-    if (client.getResponseReady())
-        return;
     char read_buffer[65536];
     const ssize_t received_bytes = recv(client.getFd(), read_buffer, sizeof(read_buffer), 0);
-    if (received_bytes <= 0)
+    if (received_bytes == 0)
+    {
+        if (client.getResponseReady())
+        {
+            disablePollIn(client.getFd());
+            return;
+        }
+        _removeClients.push_back(client.getFd());
+        return;
+    }
+    if (received_bytes < 0)
     {
         _removeClients.push_back(client.getFd());
         return;
     }
-
+    if (client.getResponseReady())
+        return;
     if (_drainingClients.count(client.getFd()) != 0)
         return;
 
@@ -183,6 +488,7 @@ void Server::handleRead(Client &client)
     Request &request = _requests.find(client.getFd())->second;
     Response response;
     bool request_parsed = false;
+    bool cgi_started = false;
 
     try
     {
@@ -260,12 +566,22 @@ void Server::handleRead(Client &client)
         const Handler::e_status handler_status =
             selected_handler->handle(request, response, handler_config, location);
 
-        const bool handler_finished = handler_status == Handler::DONE;
-        const bool response_has_error = response.statusCode >= 400;
-        if (!handler_finished && !response_has_error)
+        if (handler_status == Handler::NEED_CGI)
         {
-            response.clear();
-            response.setError(500);
+            CGIJob job;
+            cgi_handler.takeJob(job);
+            registerCgiJob(client.getFd(), job);
+            cgi_started = true;
+        }
+        else
+        {
+            const bool handler_finished = handler_status == Handler::DONE;
+            const bool response_has_error = response.statusCode >= 400;
+            if (!handler_finished && !response_has_error)
+            {
+                response.clear();
+                response.setError(500);
+            }
         }
     }
     catch (int status_code)
@@ -304,15 +620,13 @@ void Server::handleRead(Client &client)
         response.setError(status_code);
     }
 
-    if (response.statusCode == 413)
-        _drainingClients[client.getFd()] = 0;
-    client.clearRequestBuffer();
-    _requests.erase(client.getFd());
-    response.setHeader("Connection", "close");
-    std::string serialized_response = response.toString();
-    client.setResponseBuffer(serialized_response);
-    client.setResponseOffset(0);
-    client.setResponseReady(true);
+    if (cgi_started)
+    {
+        client.clearRequestBuffer();
+        _requests.erase(client.getFd());
+        return;
+    }
+    queueResponse(client, response);
 }
 
 void Server::handleWrite(Client &client)
@@ -322,8 +636,6 @@ void Server::handleWrite(Client &client)
     ssize_t bytes = send(client.getFd(), res.c_str() + offset, res.length() - offset, MSG_NOSIGNAL);
     if (bytes <= 0)
     {
-        if (bytes < 0)
-            return;
         client.setResponseReady(false);
         _removeClients.push_back(client.getFd());
         return;
@@ -353,6 +665,17 @@ void Server::disablePollOut(int fd)
         if (_pollfds[i].fd == fd)
         {
             _pollfds[i].events &= ~POLLOUT;
+            break ;
+        }
+    }
+}
+void Server::disablePollIn(int fd)
+{
+    for (size_t i = 0; i < _pollfds.size(); i++)
+    {
+        if (_pollfds[i].fd == fd)
+        {
+            _pollfds[i].events &= ~POLLIN;
             break ;
         }
     }
@@ -418,6 +741,9 @@ Listener* Server::FindListener(int port)
 
 void Server::shut_down()
 {
+    while (!_cgiJobs.empty())
+        cleanupCgiJob(_cgiJobs.begin()->first, true);
+
     for (std::vector<Client>::iterator it = _clients.begin(); it != _clients.end(); ++it)
     {
         if (it->getFd() != -1)
@@ -439,6 +765,8 @@ void Server::shut_down()
         }
     }
     this->_pollfds.clear();
+    this->_cgiPipeOwners.clear();
+    this->_removePollFds.clear();
 
     for (std::vector<int>::iterator it = _server_fds.begin(); it != _server_fds.end(); ++it)
     {

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
+#include <limits.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -13,11 +14,11 @@
 static const int    CGI_TIMEOUT_MS = 5000;
 static const size_t CGI_MAX_OUTPUT = 128u * 1024u * 1024u;
 
-static time_t nowMs()
+std::time_t CGIHandler::nowMs()
 {
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    return (static_cast<time_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000);
+    return (static_cast<std::time_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000);
 }
 
 static void closeEnd(int &fd)
@@ -27,12 +28,6 @@ static void closeEnd(int &fd)
         close(fd);
         fd = -1;
     }
-}
-
-static void closePipePair(int *p)
-{
-    closeEnd(p[0]);
-    closeEnd(p[1]);
 }
 
 static std::string toLowerCopy(const std::string &s)
@@ -52,65 +47,6 @@ static std::string trimCopy(const std::string &s)
     size_t e = s.find_last_not_of(" \t");
     return (s.substr(b, e - b + 1));
 }
-
-static bool communicateCgi(int &inputFd, int &outputFd,
-                           const std::string &input, std::string &output,
-                           time_t deadline, bool &timedOut, bool &tooBig)
-{
-    size_t sent = 0;
-    char buffer[65536];
-    while (inputFd >= 0 || outputFd >= 0)
-    {
-        if (inputFd >= 0 && sent == input.size())
-            closeEnd(inputFd);
-        if (inputFd < 0 && outputFd < 0)
-            break;
-        bool progress = false;
-        if (inputFd >= 0)
-        {
-            const size_t remaining = input.size() - sent;
-            const size_t count = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
-            const ssize_t n = write(inputFd, input.data() + sent, count);
-            if (n > 0)
-            {
-                sent += static_cast<size_t>(n);
-                progress = true;
-            }
-            else if (n < 0 && outputFd < 0)
-                return false;
-        }
-        if (outputFd >= 0)
-        {
-            const ssize_t n = read(outputFd, buffer, sizeof(buffer));
-            if (n > 0)
-            {
-                if (static_cast<size_t>(n) > CGI_MAX_OUTPUT - output.size())
-                {
-                    tooBig = true;
-                    return false;
-                }
-                output.append(buffer, static_cast<size_t>(n));
-                progress = true;
-            }
-            else if (n == 0)
-            {
-                closeEnd(outputFd);
-                progress = true;
-            }
-        }
-        if (inputFd < 0 && outputFd < 0)
-            break;
-        if (nowMs() >= deadline)
-        {
-            timedOut = true;
-            return false;
-        }
-        if (!progress)
-            usleep(1000);
-    }
-    return sent == input.size();
-}
-
 
 static bool parseCgiOutput(const std::string &raw, Response &res)
 {
@@ -187,27 +123,14 @@ static bool parseCgiOutput(const std::string &raw, Response &res)
 
 
 CGIHandler::CGIHandler()
-    : _cgiPid(-1),
-      _stdinPipe(),
-      _stdoutPipe(),
-      _envStore()
+    : _envStore(),
+      _pendingJob()
 {
-    _stdinPipe[0] = -1;
-    _stdinPipe[1] = -1;
-    _stdoutPipe[0] = -1;
-    _stdoutPipe[1] = -1;
 }
 
 CGIHandler::~CGIHandler()
 {
-    if (_cgiPid > 0)
-    {
-        kill(_cgiPid, SIGKILL);
-        waitpid(_cgiPid, NULL, 0);
-        _cgiPid = -1;
-    }
-    closePipePair(_stdinPipe);
-    closePipePair(_stdoutPipe);
+    abort(_pendingJob);
 }
 
 
@@ -221,6 +144,9 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
         signal(SIGPIPE, SIG_IGN);
         sigpipeIgnored = true;
     }
+    if (_pendingJob.pid > 0 || _pendingJob.stdinFd >= 0
+        || _pendingJob.stdoutFd >= 0)
+        abort(_pendingJob);
 
     if (req.method != "GET" && req.method != "POST")
     {
@@ -264,78 +190,133 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
     }
 
     const std::string scriptName = extensionRoute ? "" : req.path;
-    bool launched = launch(scriptPath, interpreter, req, scriptName);
-    if (!launched)
+    if (!launch(scriptPath, interpreter, req, scriptName, _pendingJob))
     {
         buildError(res, 500);
         return (ERROR);
     }
 
-    int timeoutMs = CGI_TIMEOUT_MS;
+    return (NEED_CGI);
+}
+
+void CGIHandler::takeJob(CGIJob &job)
+{
+    job = _pendingJob;
+    _pendingJob = CGIJob();
+}
+
+bool CGIHandler::writeInput(CGIJob &job)
+{
+    if (job.stdinFd < 0)
+        return (true);
+    if (job.bytesSent >= job.requestBody.size())
     {
-        const char *t = std::getenv("WEBSERV_CGI_TIMEOUT_MS");
-        if (t != NULL && *t != '\0')
-            timeoutMs = std::atoi(t);
+        closeEnd(job.stdinFd);
+        return (true);
     }
-    time_t deadline = nowMs() + timeoutMs;
 
-    bool timedOut = false;
-    bool tooBig = false;
-    std::string output;
-    bool fed = communicateCgi(_stdinPipe[1], _stdoutPipe[0], req.body,
-                              output, deadline, timedOut, tooBig);
-    closeEnd(_stdinPipe[1]);
-    closeEnd(_stdoutPipe[0]);
-    if (!fed)
-        kill(_cgiPid, SIGKILL);
-
-    int status = 0;
-    int exitCode = 1;
-    bool reaped = false;
-    for (;;)
+    const size_t remaining = job.requestBody.size() - job.bytesSent;
+    const size_t count = remaining < 65536 ? remaining : 65536;
+    const ssize_t written = write(job.stdinFd,
+                                  job.requestBody.data() + job.bytesSent,
+                                  count);
+    if (written < 0)
+        return (true);
+    if (written == 0)
     {
-        pid_t r = waitpid(_cgiPid, &status, WNOHANG);
-        if (r == _cgiPid)
-        {
-            reaped = true;
-            break;
-        }
-        if (r < 0)
-            break;
-        if (nowMs() > deadline)
-        {
-            timedOut = true;
-            kill(_cgiPid, SIGKILL);
-            if (waitpid(_cgiPid, &status, 0) == _cgiPid)
-                reaped = true;
-            break;
-        }
-        usleep(20000);
+        job.failed = true;
+        closeEnd(job.stdinFd);
+        return (false);
     }
-    if (reaped)
-        exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
-    _cgiPid = -1;
 
-    if (timedOut)
+    job.bytesSent += static_cast<size_t>(written);
+    if (job.bytesSent == job.requestBody.size())
+        closeEnd(job.stdinFd);
+    return (true);
+}
+
+bool CGIHandler::readOutput(CGIJob &job)
+{
+    if (job.stdoutFd < 0)
+        return (true);
+
+    char buffer[65536];
+    const ssize_t received = read(job.stdoutFd, buffer, sizeof(buffer));
+    if (received == 0)
+    {
+        closeEnd(job.stdoutFd);
+        return (true);
+    }
+    if (received < 0)
+        return (true);
+    if (static_cast<size_t>(received) > CGI_MAX_OUTPUT - job.output.size())
+    {
+        job.outputTooLarge = true;
+        closeEnd(job.stdoutFd);
+        return (false);
+    }
+
+    job.output.append(buffer, static_cast<size_t>(received));
+    return (true);
+}
+
+void CGIHandler::reapChild(CGIJob &job)
+{
+    if (job.pid <= 0 || job.childReaped)
+        return;
+
+    const pid_t result = waitpid(job.pid, &job.waitStatus, WNOHANG);
+    if (result == job.pid)
+    {
+        job.childReaped = true;
+        job.pid = -1;
+    }
+    else if (result < 0)
+    {
+        job.failed = true;
+        job.childReaped = true;
+        job.pid = -1;
+    }
+}
+
+bool CGIHandler::isComplete(const CGIJob &job) const
+{
+    return (job.stdoutFd < 0 && job.childReaped);
+}
+
+void CGIHandler::makeResponse(const CGIJob &job, Response &res)
+{
+    if (job.timedOut)
     {
         buildError(res, 504);
-        return (DONE);
+        return;
     }
-    if (!fed || tooBig || exitCode != 0 || output.empty())
+    if (job.failed || job.outputTooLarge || !job.childReaped
+        || !WIFEXITED(job.waitStatus) || WEXITSTATUS(job.waitStatus) != 0
+        || job.output.empty())
     {
         buildError(res, 502);
-        return (DONE);
+        return;
     }
 
     res.clear();
-    if (!parseCgiOutput(output, res))
-    {
+    if (!parseCgiOutput(job.output, res))
         buildError(res, 502);
-        return (DONE);
-    }
-    return (DONE);
 }
 
+void CGIHandler::abort(CGIJob &job)
+{
+    if (job.pid > 0 && !job.childReaped)
+    {
+        kill(job.pid, SIGKILL);
+        if (waitpid(job.pid, &job.waitStatus, 0) != job.pid)
+            job.failed = true;
+        job.childReaped = true;
+        job.pid = -1;
+    }
+    closeEnd(job.stdinFd);
+    closeEnd(job.stdoutFd);
+}
 
 bool CGIHandler::isScript(const std::string &filePath,
                           const std::vector<std::string> &cgiExtensions) const
@@ -420,42 +401,75 @@ void CGIHandler::freeEnv(char **env) const
         delete[] env;
 }
 
+static bool absolutePath(const std::string &path, std::string &resolvedPath)
+{
+    char buffer[PATH_MAX];
+    if (realpath(path.c_str(), buffer) == NULL)
+        return (false);
+    resolvedPath = buffer;
+    return (true);
+}
+
+static std::string directoryName(const std::string &path)
+{
+    const size_t slash = path.rfind('/');
+    if (slash == std::string::npos)
+        return (".");
+    if (slash == 0)
+        return ("/");
+    return (path.substr(0, slash));
+}
+
+static bool setNonBlocking(int fd)
+{
+    const int flags = fcntl(fd, F_GETFL, 0);
+    return (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0);
+}
 
 bool CGIHandler::launch(const std::string &scriptPath,
                         const std::string &interpreter, const Request &req,
-                        const std::string &scriptName)
+                        const std::string &scriptName, CGIJob &job)
 {
-    closePipePair(_stdinPipe);
-    closePipePair(_stdoutPipe);
-
-    if (pipe(_stdinPipe) != 0)
+    std::string absoluteScript;
+    std::string absoluteInterpreter;
+    if (!absolutePath(scriptPath, absoluteScript)
+        || !absolutePath(interpreter, absoluteInterpreter))
         return (false);
-    if (pipe(_stdoutPipe) != 0)
+
+    int inputPipe[2] = {-1, -1};
+    int outputPipe[2] = {-1, -1};
+    if (pipe(inputPipe) != 0)
+        return (false);
+    if (pipe(outputPipe) != 0)
     {
-        closePipePair(_stdinPipe);
+        closeEnd(inputPipe[0]);
+        closeEnd(inputPipe[1]);
         return (false);
     }
 
-    char **envp = buildEnv(interpreter, scriptPath, req, scriptName);
+    char **envp = buildEnv(absoluteInterpreter, absoluteScript, req, scriptName);
 
     pid_t pid = fork();
     if (pid < 0)
     {
         freeEnv(envp);
-        closePipePair(_stdinPipe);
-        closePipePair(_stdoutPipe);
+        closeEnd(inputPipe[0]);
+        closeEnd(inputPipe[1]);
+        closeEnd(outputPipe[0]);
+        closeEnd(outputPipe[1]);
         return (false);
     }
 
     if (pid == 0)
     {
-        dup2(_stdinPipe[0], STDIN_FILENO);
-        dup2(_stdoutPipe[1], STDOUT_FILENO);
+        if (dup2(inputPipe[0], STDIN_FILENO) == -1
+            || dup2(outputPipe[1], STDOUT_FILENO) == -1)
+            _exit(126);
 
-        close(_stdinPipe[0]);
-        close(_stdinPipe[1]);
-        close(_stdoutPipe[0]);
-        close(_stdoutPipe[1]);
+        close(inputPipe[0]);
+        close(inputPipe[1]);
+        close(outputPipe[0]);
+        close(outputPipe[1]);
 
         long maxFd = sysconf(_SC_OPEN_MAX);
         if (maxFd < 0 || maxFd > 4096)
@@ -464,36 +478,45 @@ bool CGIHandler::launch(const std::string &scriptPath,
             close(static_cast<int>(fd));
 
         char *argv[3];
-        argv[0] = const_cast<char *>(interpreter.c_str());
-        argv[1] = const_cast<char *>(scriptPath.c_str());
+        argv[0] = const_cast<char *>(absoluteInterpreter.c_str());
+        argv[1] = const_cast<char *>(absoluteScript.c_str());
         argv[2] = NULL;
 
-        execve(interpreter.c_str(), argv, envp);
+        if (chdir(directoryName(absoluteScript).c_str()) == -1)
+            _exit(126);
+        execve(absoluteInterpreter.c_str(), argv, envp);
         _exit(127);
     }
 
     freeEnv(envp);
-    _cgiPid = pid;
-    closeEnd(_stdinPipe[0]);
-    closeEnd(_stdoutPipe[1]);
+    closeEnd(inputPipe[0]);
+    closeEnd(outputPipe[1]);
 
-    fcntl(_stdinPipe[1], F_SETFL, O_NONBLOCK);
-    fcntl(_stdoutPipe[0], F_SETFL, O_NONBLOCK);
+    if (!setNonBlocking(inputPipe[1]) || !setNonBlocking(outputPipe[0]))
+    {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        closeEnd(inputPipe[1]);
+        closeEnd(outputPipe[0]);
+        return (false);
+    }
+
+    job.pid = pid;
+    job.stdinFd = inputPipe[1];
+    job.stdoutFd = outputPipe[0];
+    job.requestBody = req.body;
+
+    int timeoutMs = CGI_TIMEOUT_MS;
+    const char *timeoutValue = std::getenv("WEBSERV_CGI_TIMEOUT_MS");
+    if (timeoutValue != NULL && *timeoutValue != '\0')
+    {
+        const int configuredTimeout = std::atoi(timeoutValue);
+        if (configuredTimeout > 0)
+            timeoutMs = configuredTimeout;
+    }
+    job.deadlineMs = nowMs() + timeoutMs;
+
+    if (job.requestBody.empty())
+        closeEnd(job.stdinFd);
     return (true);
-}
-
-
-pid_t CGIHandler::getCgiPid() const
-{
-    return (_cgiPid);
-}
-
-int CGIHandler::getStdinFd() const
-{
-    return (_stdinPipe[1]);
-}
-
-int CGIHandler::getStdoutFd() const
-{
-    return (_stdoutPipe[0]);
 }
