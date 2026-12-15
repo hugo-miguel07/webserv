@@ -1,3 +1,5 @@
+#include <cctype>
+#include "utils.hpp"
 #include "ConfigParser.hpp"
 
 ConfigParser::ConfigParser(): _serv(), _loc() {}
@@ -10,7 +12,7 @@ bool ConfigParser::isAllDigit(const std::string &str)
         return (false);
     for (size_t i = 0; i < str.size(); i++)
     {
-        if (isdigit(str[i]))
+        if (std::isdigit(static_cast<unsigned char>(str[i])))
             continue;
         else
             return (false);
@@ -389,8 +391,8 @@ void ConfigParser::handleListenDirective(const std::vector<Token>& tokens, size_
     if (i + 1 >= tSize || tokens[i + 1].content == ";")
         throw std::runtime_error("Listen directive expects an argument (line: " + to_string(tokens[i].line) + ")");
     i++;
-    int port = atoi(tokens[i].content.c_str());
-    if (!isAllDigit(tokens[i].content) || port < 1 || port > 65535)
+    unsigned int port;
+    if (!parseDecimal(tokens[i].content, 65535, port) || port == 0)
         throw std::runtime_error("Invalid port (line: " + to_string(tokens[i].line) + ")");
     else
         _serv.setPort(port);
@@ -507,8 +509,8 @@ void ConfigParser::handleErrorPageDirective(const std::vector<Token>& tokens, si
             throw std::runtime_error("First argument of error_page directive must be a HTTP status code (line: " + to_string(tokens[i].line) + ")");
         if (!isHttpStatusCodeSuported(tokens[i].content))
             throw std::runtime_error("HTTP status code not supported on error_page directive (line: " + to_string(tokens[i].line) + ")");
-        int res = atoi(tokens[i].content.c_str());
-        if (res == 0)
+        unsigned int res;
+        if (!parseDecimal(tokens[i].content, 599, res) || res == 0)
             throw std::runtime_error("Invalid HTTP status code on error_page directive (line: " + to_string(tokens[i].line) + ")");
         _serv.setErrorPages(res, tokens[i + 1].content);
         i++;
@@ -592,14 +594,8 @@ void ConfigParser::handleReturnDirective(const std::vector<Token>& tokens, size_
     if (i + 1 >= tSize || tokens[i + 1].content == ";")
         throw std::runtime_error("Return directive expects an argument (line: " + to_string(tokens[i].line) + ")");
     i++;
-    int nb;
-    if (isAllDigit(tokens[i].content))
-    {
-        nb = atoi(tokens[i].content.c_str());
-        if (nb < 100 || nb > 599)
-            throw std::runtime_error("Invalid HTTP status code on return directive (line: " + to_string(tokens[i].line) + ")");
-    }
-    else
+    unsigned int nb;
+    if (!parseDecimal(tokens[i].content, 599, nb) || nb < 100)
         throw std::runtime_error("Invalid HTTP status code on return directive (line: " + to_string(tokens[i].line) + ")");
     if (i + 1 < tSize && tokens[i + 1].content != ";")
     {

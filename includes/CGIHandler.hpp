@@ -15,9 +15,9 @@ public:
     bool    readOutput(CGIJob &job);
     void    reapChild(CGIJob &job);
     bool    isComplete(const CGIJob &job) const;
-    void    makeResponse(const CGIJob &job, Response &res);
+    void    makeResponse(CGIJob &job, Response &res);
     void    abort(CGIJob &job);
-    static std::time_t nowMs();
+    struct ChildFailure {};
 
 private:
     bool    isScript(const std::string &filePath,

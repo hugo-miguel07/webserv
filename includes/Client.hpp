@@ -27,6 +27,7 @@ public:
     void                setResponseBuffer(std::string &buffer);
     void                swap(Client &other);
     const std::string&  getResponseBuffer() const;
+    std::string&        getRequestBuffer() { return _requestBuffer; }
     const std::string&  getRequestBuffer() const;
     void                setResponseOffset(size_t value);
     bool                getResponseReady() const ;

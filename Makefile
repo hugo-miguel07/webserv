@@ -7,7 +7,7 @@ OBJDIR		= objs/
 INCDIR		= includes/
 
 
-SRC_FILES	= main.cpp Client.cpp Server.cpp Config.cpp ServerConfig.cpp Locations.cpp ConfigFile.cpp ConfigParser.cpp \
+SRC_FILES	= main.cpp utils.cpp Client.cpp Server.cpp Config.cpp ServerConfig.cpp Locations.cpp ConfigFile.cpp ConfigParser.cpp \
 				Request.cpp Response.cpp Tokenize.cpp Listener.cpp \
 				UploadHandler.cpp Handler.cpp DeleteHandler.cpp DirectoryListingHandler.cpp RedirectHandler.cpp StaticHandler.cpp CGIHandler.cpp \
 			  

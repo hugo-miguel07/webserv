@@ -57,12 +57,12 @@ class Request: public Client {
         bool    checkingBody_chuncked(const std::string& requestBuffer,
                                      size_t maxBodySize = static_cast<size_t>(-1));
 
-        void    start_parsing(const std::string& requestBuffer);
+        void    start_parsing(std::string& requestBuffer);
         void    QueryParsing(std::string requestTarget);
         void    RequestLineParsing(const std::string& requestBuffer);
         void    MethodParsing(std::string method);
         void    HeadersToMap(const std::string& requestBuffer);
-        void    parseBody(const std::string& buffer);
+        void    parseBody(std::string& buffer);
         void    HostParsing(std::string value);
         void    parseChunkedBody(const std::string& buffer, size_t pos);
 };

@@ -28,5 +28,5 @@ public:
 
     void        setError(int code, const std::string &customBody);
 
-    std::string toString() const;
+    void takeMessage(std::string &message);
 };

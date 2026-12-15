@@ -1,3 +1,4 @@
+#include "utils.hpp"
 #include "CGIHandler.hpp"
 #include <fstream>
 #include <sstream>
@@ -8,18 +9,12 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/wait.h>
-#include <sys/time.h>
+#include <sys/stat.h>
 
 
 static const int    CGI_TIMEOUT_MS = 5000;
+static const int    CGI_MAX_RUNTIME_MS = 120000;
 static const size_t CGI_MAX_OUTPUT = 128u * 1024u * 1024u;
-
-std::time_t CGIHandler::nowMs()
-{
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (static_cast<std::time_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000);
-}
 
 static void closeEnd(int &fd)
 {
@@ -48,7 +43,7 @@ static std::string trimCopy(const std::string &s)
     return (s.substr(b, e - b + 1));
 }
 
-static bool parseCgiOutput(const std::string &raw, Response &res)
+static bool parseCgiOutput(std::string &raw, Response &res)
 {
     size_t headEnd = raw.find("\r\n\r\n");
     size_t sepLen = 4;
@@ -61,7 +56,7 @@ static bool parseCgiOutput(const std::string &raw, Response &res)
         return (false);
 
     std::string head = raw.substr(0, headEnd);
-    std::string body = raw.substr(headEnd + sepLen);
+
 
     bool hasContentType = false;
     size_t pos = 0;
@@ -86,8 +81,9 @@ static bool parseCgiOutput(const std::string &raw, Response &res)
 
         if (lowerName == "status")
         {
-            int code = std::atoi(value.c_str());
-            if (code < 100 || code > 599)
+            unsigned int code;
+            if (!parseDecimal(value.substr(0, value.find_first_not_of("0123456789")), 599, code)
+                || code < 100)
                 return (false);
             size_t d = value.find_first_not_of("0123456789");
             std::string reason = (d == std::string::npos)
@@ -117,7 +113,8 @@ static bool parseCgiOutput(const std::string &raw, Response &res)
 
     if (!hasContentType)
         return (false);
-    res.setBody(body);
+    raw.erase(0, headEnd + sepLen);
+    res.body.swap(raw);
     return (true);
 }
 
@@ -230,8 +227,12 @@ bool CGIHandler::writeInput(CGIJob &job)
     }
 
     job.bytesSent += static_cast<size_t>(written);
+    job.progress(nowMs());
     if (job.bytesSent == job.requestBody.size())
+    {
         closeEnd(job.stdinFd);
+        std::string().swap(job.requestBody);
+    }
     return (true);
 }
 
@@ -257,6 +258,7 @@ bool CGIHandler::readOutput(CGIJob &job)
     }
 
     job.output.append(buffer, static_cast<size_t>(received));
+    job.progress(nowMs());
     return (true);
 }
 
@@ -284,7 +286,7 @@ bool CGIHandler::isComplete(const CGIJob &job) const
     return (job.stdoutFd < 0 && job.childReaped);
 }
 
-void CGIHandler::makeResponse(const CGIJob &job, Response &res)
+void CGIHandler::makeResponse(CGIJob &job, Response &res)
 {
     if (job.timedOut)
     {
@@ -403,11 +405,29 @@ void CGIHandler::freeEnv(char **env) const
 
 static bool absolutePath(const std::string &path, std::string &resolvedPath)
 {
-    char buffer[PATH_MAX];
-    if (realpath(path.c_str(), buffer) == NULL)
-        return (false);
-    resolvedPath = buffer;
-    return (true);
+    if (path.empty() || access(path.c_str(), F_OK) != 0)
+        return false;
+    if (path[0] == '/')
+        resolvedPath = path;
+    else
+    {
+        const char *pwd = std::getenv("PWD");
+        std::string base = pwd ? pwd : "";
+        struct stat here;
+        struct stat dir;
+        if (base.empty() || base[0] != '/' || stat(".", &here) != 0
+            || stat(base.c_str(), &dir) != 0 || here.st_dev != dir.st_dev
+            || here.st_ino != dir.st_ino)
+        {
+            std::ifstream info("/proc/self/stat");
+            int pid;
+            if (!(info >> pid) || pid <= 0)
+                return false;
+            base = "/proc/" + to_string(pid) + "/cwd";
+        }
+        resolvedPath = base + "/" + path;
+    }
+    return true;
 }
 
 static std::string directoryName(const std::string &path)
@@ -423,7 +443,8 @@ static std::string directoryName(const std::string &path)
 static bool setNonBlocking(int fd)
 {
     const int flags = fcntl(fd, F_GETFL, 0);
-    return (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0);
+    return (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0
+            && fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0);
 }
 
 bool CGIHandler::launch(const std::string &scriptPath,
@@ -432,8 +453,16 @@ bool CGIHandler::launch(const std::string &scriptPath,
 {
     std::string absoluteScript;
     std::string absoluteInterpreter;
-    if (!absolutePath(scriptPath, absoluteScript)
-        || !absolutePath(interpreter, absoluteInterpreter))
+    if (!absolutePath(interpreter, absoluteInterpreter))
+        return (false);
+    if (scriptName.empty())
+    {
+        const std::string parent = directoryName(scriptPath);
+        if (!isDirectory(parent) || !absolutePath(parent, absoluteScript))
+            return (false);
+        absoluteScript += "/" + scriptPath.substr(scriptPath.rfind('/') + 1);
+    }
+    else if (!absolutePath(scriptPath, absoluteScript))
         return (false);
 
     int inputPipe[2] = {-1, -1};
@@ -464,18 +493,15 @@ bool CGIHandler::launch(const std::string &scriptPath,
     {
         if (dup2(inputPipe[0], STDIN_FILENO) == -1
             || dup2(outputPipe[1], STDOUT_FILENO) == -1)
-            _exit(126);
+        {
+            freeEnv(envp);
+            throw ChildFailure();
+        }
 
         close(inputPipe[0]);
         close(inputPipe[1]);
         close(outputPipe[0]);
         close(outputPipe[1]);
-
-        long maxFd = sysconf(_SC_OPEN_MAX);
-        if (maxFd < 0 || maxFd > 4096)
-            maxFd = 4096;
-        for (long fd = 3; fd < maxFd; ++fd)
-            close(static_cast<int>(fd));
 
         char *argv[3];
         argv[0] = const_cast<char *>(absoluteInterpreter.c_str());
@@ -483,9 +509,13 @@ bool CGIHandler::launch(const std::string &scriptPath,
         argv[2] = NULL;
 
         if (chdir(directoryName(absoluteScript).c_str()) == -1)
-            _exit(126);
+        {
+            freeEnv(envp);
+            throw ChildFailure();
+        }
         execve(absoluteInterpreter.c_str(), argv, envp);
-        _exit(127);
+        freeEnv(envp);
+        throw ChildFailure();
     }
 
     freeEnv(envp);
@@ -504,19 +534,22 @@ bool CGIHandler::launch(const std::string &scriptPath,
     job.pid = pid;
     job.stdinFd = inputPipe[1];
     job.stdoutFd = outputPipe[0];
-    job.requestBody = req.body;
 
-    int timeoutMs = CGI_TIMEOUT_MS;
+    job.idleMs = CGI_TIMEOUT_MS;
+    int totalMs = CGI_MAX_RUNTIME_MS;
     const char *timeoutValue = std::getenv("WEBSERV_CGI_TIMEOUT_MS");
-    if (timeoutValue != NULL && *timeoutValue != '\0')
+    if (timeoutValue && *timeoutValue)
     {
-        const int configuredTimeout = std::atoi(timeoutValue);
-        if (configuredTimeout > 0)
-            timeoutMs = configuredTimeout;
+        std::istringstream input(timeoutValue);
+        int configured;
+        if ((input >> configured) && input.eof() && configured > 0)
+            job.idleMs = totalMs = configured;
     }
-    job.deadlineMs = nowMs() + timeoutMs;
+    const std::time_t start = nowMs();
+    job.hardDeadlineMs = start + totalMs;
+    job.progress(start);
 
-    if (job.requestBody.empty())
+    if (req.body.empty())
         closeEnd(job.stdinFd);
     return (true);
 }

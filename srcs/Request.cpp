@@ -377,20 +377,12 @@ bool Request::checkingBody_chuncked(const std::string& buffer, size_t maxBodySiz
     return _chunkState == CHUNK_DONE;
 }
 
-void Request::start_parsing(const std::string& requestbuffer)
+void Request::start_parsing(std::string& requestbuffer)
 {
-    _requestLine.clear();
-
-    RequestLineParsing(requestbuffer);
-    HeadersToMap(requestbuffer);
-
-    method = _requestLine["Method"];
-    path = _requestLine["Path"];
     query = _requestLine["Query"];
     version = _requestLine["Version"];
 
     MethodParsing(method);
-    readingBody(requestbuffer);
     parseBody(requestbuffer);
 }
 
@@ -608,7 +600,7 @@ void Request::HostParsing(std::string host)
     throw std::runtime_error("Invalid host");
 }
 
-void Request::parseBody(const std::string &buffer)
+void Request::parseBody(std::string &buffer)
 {
     const std::string header_separator = "\r\n\r\n";
     const size_t header_end = buffer.find(header_separator);
@@ -625,7 +617,9 @@ void Request::parseBody(const std::string &buffer)
             throw std::runtime_error("Incomplete body");
         }
 
-        body = buffer.substr(body_start, _contentLen);
+        buffer.erase(0, body_start);
+        buffer.resize(_contentLen);
+        body.swap(buffer);
     }
     else if (_hasTransferEncoding)
     {

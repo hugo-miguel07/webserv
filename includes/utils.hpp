@@ -1,3 +1,4 @@
+#pragma once
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -8,3 +9,7 @@ std::string to_string(const T& value) {
     oss << value;
     return oss.str();
 }
+
+bool parseDecimal(const std::string &text, unsigned int maximum, unsigned int &value);
+long nowMs();
+std::string httpDate();

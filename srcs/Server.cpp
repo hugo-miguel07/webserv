@@ -1,3 +1,4 @@
+#include "utils.hpp"
 #include "Server.hpp"
 #include "Client.hpp"
 #include "Request.hpp"
@@ -26,7 +27,8 @@ bool Server::init()
         int server_fd = socket(AF_INET, SOCK_STREAM, 0);
         if (server_fd == -1)
             throw(std::runtime_error("Error on socket()"));
-        if (fcntl(server_fd, F_SETFL, O_NONBLOCK) == -1)
+        if (fcntl(server_fd, F_SETFL, O_NONBLOCK) == -1
+        || fcntl(server_fd, F_SETFD, FD_CLOEXEC) == -1)
         {
             close(server_fd);
             throw(std::runtime_error("Error on fnctl()"));
@@ -111,8 +113,10 @@ bool Server::isCgiPipeFd(int fd) const
 int Server::pollTimeoutMs() const
 {
     int timeout = _drainingClients.empty() ? -1 : 1000;
-    const std::time_t now = CGIHandler::nowMs();
-    if (!_cgiJobs.empty() && (timeout < 0 || timeout > 100))
+    if (_cgiJobs.empty())
+        return timeout;
+    const std::time_t now = nowMs();
+    if (timeout < 0 || timeout > 100)
         timeout = 100;
     for (std::map<int, CGIJob>::const_iterator it = _cgiJobs.begin();
          it != _cgiJobs.end(); ++it)
@@ -141,7 +145,7 @@ void Server::run()
         Server::processCgiJobs();
         Server::applyPollFdRemovals();
         Server::enablePollOut();
-        int ret = poll(_pollfds.data(), _pollfds.size(), pollTimeoutMs());
+        int ret = poll(&_pollfds[0], _pollfds.size(), pollTimeoutMs());
         if (ret == -1)
         {
             if (g_running)
@@ -212,7 +216,6 @@ void Server::removeClients()
 
 void Server::registerCgiJob(int clientFd, CGIJob &job)
 {
-    _cgiJobs[clientFd] = job;
     if (job.stdinFd >= 0)
     {
         _cgiPipeOwners[job.stdinFd] = clientFd;
@@ -375,7 +378,9 @@ void Server::handleCgiPipe(int fd, short revents)
 
 void Server::processCgiTimeouts()
 {
-    const std::time_t now = CGIHandler::nowMs();
+    if (_cgiJobs.empty())
+        return;
+    const std::time_t now = nowMs();
     for (std::map<int, CGIJob>::iterator it = _cgiJobs.begin();
          it != _cgiJobs.end(); ++it)
     {
@@ -453,7 +458,8 @@ void Server::queueResponse(Client &client, Response &response)
     client.clearRequestBuffer();
     _requests.erase(client.getFd());
     response.setHeader("Connection", "close");
-    std::string serialized_response = response.toString();
+    std::string serialized_response;
+    response.takeMessage(serialized_response);
     client.setResponseBuffer(serialized_response);
     client.setResponseOffset(0);
     client.setResponseReady(true);
@@ -480,7 +486,7 @@ void Server::handleRead(Client &client)
     }
     if (client.getResponseReady())
         return;
-    if (_drainingClients.count(client.getFd()) != 0)
+    if (_drainingClients.count(client.getFd()) != 0 || _cgiJobs.count(client.getFd()))
         return;
 
     client.appendRequest(read_buffer, received_bytes);
@@ -492,7 +498,7 @@ void Server::handleRead(Client &client)
 
     try
     {
-        const std::string &request_buffer = client.getRequestBuffer();
+        std::string &request_buffer = client.getRequestBuffer();
         if (request.headers.empty())
         {
             if (!request.checkHeader(request_buffer))
@@ -568,8 +574,9 @@ void Server::handleRead(Client &client)
 
         if (handler_status == Handler::NEED_CGI)
         {
-            CGIJob job;
+            CGIJob &job = _cgiJobs[client.getFd()];
             cgi_handler.takeJob(job);
+            job.requestBody.swap(request.body);
             registerCgiJob(client.getFd(), job);
             cgi_started = true;
         }
@@ -583,6 +590,11 @@ void Server::handleRead(Client &client)
                 response.setError(500);
             }
         }
+    }
+    catch (const CGIHandler::ChildFailure &)
+    {
+        _cgiJobs.clear();
+        throw std::runtime_error("CGI child setup or execve failed");
     }
     catch (int status_code)
     {
@@ -691,7 +703,8 @@ void Server::acceptClient(int fd)
     if (client_fd == -1)
         throw(std::runtime_error("Error on accept()"));
 
-    if (fcntl(client_fd, F_SETFL, O_NONBLOCK) == -1)
+    if (fcntl(client_fd, F_SETFL, O_NONBLOCK) == -1
+        || fcntl(client_fd, F_SETFD, FD_CLOEXEC) == -1)
     {
         close(client_fd);
         throw(std::runtime_error("Error on fcntl()"));

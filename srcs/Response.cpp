@@ -1,3 +1,5 @@
+#include <cctype>
+#include "utils.hpp"
 #include "Response.hpp"
 #include <sstream>
 #include <ctime>
@@ -54,17 +56,6 @@ static std::string numberToString(size_t n)
     std::ostringstream out;
     out << n;
     return out.str();
-}
-
-static std::string httpDate()
-{
-    char buf[64];
-    std::time_t now = std::time(NULL);
-    std::tm *tmValue = std::gmtime(&now);
-    if (!tmValue || std::strftime(buf, sizeof(buf),
-                                  "%a, %d %b %Y %H:%M:%S GMT", tmValue) == 0)
-        return "";
-    return std::string(buf);
 }
 
 static std::string defaultErrorBody(int code)
@@ -134,7 +125,7 @@ void Response::setError(int code, const std::string &customBody)
     headers["Content-Length"] = numberToString(body.size());
 }
 
-std::string Response::toString() const
+void Response::takeMessage(std::string &message)
 {
     std::string reason = reasonPhrase.empty()
                          ? getReasonPhrase(statusCode) : reasonPhrase;
@@ -158,6 +149,7 @@ std::string Response::toString() const
             out << "Date: " << date << "\r\n";
     }
 
-    out << "\r\n" << body;
-    return out.str();
+    out << "\r\n";
+    message.swap(body);
+    message.insert(0, out.str());
 }
