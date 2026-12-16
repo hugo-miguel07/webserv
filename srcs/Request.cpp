@@ -412,7 +412,7 @@ void Request::RequestLineParsing(const std::string& request)
         || parsed_method == "DELETE" || parsed_method == "HEAD";
     if (!supported_method)
     {
-        throw std::runtime_error("Invalid method");
+        throw 501;
     }
     _requestLine.insert(std::make_pair("Method", parsed_method));
 
