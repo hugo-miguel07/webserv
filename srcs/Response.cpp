@@ -38,8 +38,7 @@ static std::string toLower(const std::string &s)
     return out;
 }
 
-static bool hasHeader(const std::map<std::string, std::string> &headers,
-               const std::string &name)
+static bool hasHeader(const std::map<std::string, std::string> &headers, const std::string &name)
 {
     std::string lower = toLower(name);
     for (std::map<std::string, std::string>::const_iterator it = headers.begin();
@@ -127,8 +126,7 @@ void Response::setError(int code, const std::string &customBody)
 
 void Response::takeMessage(std::string &message)
 {
-    std::string reason = reasonPhrase.empty()
-                         ? getReasonPhrase(statusCode) : reasonPhrase;
+    std::string reason = reasonPhrase.empty() ? getReasonPhrase(statusCode) : reasonPhrase;
 
     std::ostringstream out;
     out << "HTTP/1.1 " << statusCode << " " << reason << "\r\n";

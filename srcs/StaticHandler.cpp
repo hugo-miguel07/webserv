@@ -33,36 +33,31 @@ StaticHandler::StaticHandler() {}
 
 StaticHandler::~StaticHandler() {}
 
-Handler::e_status StaticHandler::handle(const Request &req, Response &res,
-                                        const ServerConfig &srv,
-                                        const Locations &loc)
+Handler::e_status StaticHandler::handle(const Request &req, Response &res,const ServerConfig &srv,const Locations &loc)
 {
     if (!isMethodAllowed(req, loc))
-        return (notAllowed(res, loc));
+        return (notAllowed(res, loc, srv));
     if (req.method != "GET" && req.method != "HEAD")
     {
-        buildError(res, 405);
+        buildError(res, 405, srv);
         res.setHeader("Allow", "GET, HEAD");
         return (DONE);
     }
 
-    const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                    : loc.getRoot();
+    const std::string &root = loc.getRoot().empty() ? srv.getRoot() : loc.getRoot();
 
     std::string filePath;
     if (!resolvePath(root, req.path, filePath))
     {
-        buildError(res, 403);
+        buildError(res, 403, srv);
         return (DONE);
     }
 
     if (serveCachedFile(filePath, req, res))
         return (DONE);
-    const std::vector<std::string> indexes = loc.getIndexes().empty()
-        ? srv.getIndex() : loc.getIndexes();
+    const std::vector<std::string> indexes = loc.getIndexes().empty() ? srv.getIndex() : loc.getIndexes();
 
-    if (!req.path.empty() && req.path[req.path.size() - 1] == '/'
-        && indexes.size() == 1)
+    if (!req.path.empty() && req.path[req.path.size() - 1] == '/' && indexes.size() == 1)
     {
         const std::string candidate = filePath
             + (filePath[filePath.size() - 1] == '/' ? "" : "/") + indexes[0];
@@ -85,41 +80,38 @@ Handler::e_status StaticHandler::handle(const Request &req, Response &res,
 
         bool served = false;
         if (!loc.getIndexes().empty())
-            served = serveIndex(filePath, loc.getIndexes(), req, res);
+            served = serveIndex(filePath, loc.getIndexes(), req, res, srv);
         else if (!srv.getIndex().empty())
-            served = serveIndex(filePath, srv.getIndex(), req, res);
+            served = serveIndex(filePath, srv.getIndex(), req, res, srv);
         if (served)
             return (DONE);
 
         if (loc.getAutoIndex())
             return (serveDirectoryListing(req, res, filePath, loc));
 
-        buildError(res, 404);
+        buildError(res, 404, srv);
         return (DONE);
     }
 
     if (isFile(filePath))
-        return (serveFile(filePath, req, res));
+        return (serveFile(filePath, req, res, srv));
 
-    buildError(res, 404);
+    buildError(res, 404, srv);
     return (DONE);
 }
 
-Handler::e_status StaticHandler::serveFile(const std::string &filePath,
-                                           const Request &req,
-                                           Response &res)
+Handler::e_status StaticHandler::serveFile(const std::string &filePath, const Request &req, Response &res, const ServerConfig &srv)
 {
     if (serveCachedFile(filePath, req, res))
         return (DONE);
 
     struct stat before;
-    const bool cacheable = stat(filePath.c_str(), &before) == 0
-        && S_ISREG(before.st_mode) && before.st_size >= 0
+    const bool cacheable = stat(filePath.c_str(), &before) == 0 && S_ISREG(before.st_mode) && before.st_size >= 0
         && static_cast<size_t>(before.st_size) <= CACHE_MAX_FILE_SIZE;
     std::ifstream file(filePath.c_str(), std::ios::in | std::ios::binary);
     if (!file.is_open())
     {
-        buildError(res, isFile(filePath) ? 403 : 404);
+        buildError(res, isFile(filePath) ? 403 : 404, srv);
         return (DONE);
     }
 
@@ -127,16 +119,14 @@ Handler::e_status StaticHandler::serveFile(const std::string &filePath,
     buffer << file.rdbuf();
     if (file.bad())
     {
-        buildError(res, 500);
+        buildError(res, 500, srv);
         return (DONE);
     }
 
     std::string content = buffer.str();
 
     struct stat after;
-    if (cacheable && stat(filePath.c_str(), &after) == 0
-        && sameFile(before, after)
-        && content.size() == static_cast<size_t>(after.st_size))
+    if (cacheable && stat(filePath.c_str(), &after) == 0 && sameFile(before, after) && content.size() == static_cast<size_t>(after.st_size))
     {
         if (fileCache.size() >= CACHE_MAX_ENTRIES)
             fileCache.erase(fileCache.begin());
@@ -149,15 +139,13 @@ Handler::e_status StaticHandler::serveFile(const std::string &filePath,
     return (DONE);
 }
 
-bool StaticHandler::serveCachedFile(const std::string &filePath,
-                                    const Request &req, Response &res)
+bool StaticHandler::serveCachedFile(const std::string &filePath, const Request &req, Response &res)
 {
     std::map<std::string, CachedFile>::iterator it = fileCache.find(filePath);
     if (it == fileCache.end())
         return false;
     struct stat current;
-    if (stat(filePath.c_str(), &current) != 0
-        || !S_ISREG(current.st_mode) || !sameFile(it->second.metadata, current))
+    if (stat(filePath.c_str(), &current) != 0 || !S_ISREG(current.st_mode) || !sameFile(it->second.metadata, current))
     {
         fileCache.erase(it);
         return false;
@@ -166,11 +154,8 @@ bool StaticHandler::serveCachedFile(const std::string &filePath,
     return true;
 }
 
-void StaticHandler::fileResponse(const std::string &filePath,
-                                 const std::string &content,
-                                 const Request &req, Response &res) const
+void StaticHandler::fileResponse(const std::string &filePath, const std::string &content, const Request &req, Response &res) const
 {
-
     res.clear();
     res.setStatus(200, "OK");
     res.setBody(content);
@@ -185,10 +170,7 @@ void StaticHandler::fileResponse(const std::string &filePath,
     }
 }
 
-bool StaticHandler::serveIndex(const std::string &dirPath,
-                               const std::vector<std::string> &indexes,
-                               const Request &req,
-                               Response &res)
+bool StaticHandler::serveIndex(const std::string &dirPath, const std::vector<std::string> &indexes, const Request &req, Response &res, const ServerConfig &srv)
 {
     for (size_t i = 0; i < indexes.size(); ++i)
     {
@@ -198,15 +180,12 @@ bool StaticHandler::serveIndex(const std::string &dirPath,
         candidate += indexes[i];
 
         if (isFile(candidate))
-            return (serveFile(candidate, req, res) == DONE);
+            return (serveFile(candidate, req, res, srv) == DONE);
     }
     return (false);
 }
 
-Handler::e_status StaticHandler::serveDirectoryListing(const Request &req,
-                                                       Response &res,
-                                                       const std::string &dirPath,
-                                                       const Locations &loc)
+Handler::e_status StaticHandler::serveDirectoryListing(const Request &req, Response &res, const std::string &dirPath, const Locations &loc)
 {
     DirectoryListingHandler lister;
     const std::vector<std::string> &methods = loc.getAllowedMethods();

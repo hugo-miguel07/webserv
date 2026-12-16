@@ -7,17 +7,13 @@ DirectoryListingHandler::DirectoryListingHandler() {}
 
 DirectoryListingHandler::~DirectoryListingHandler() {}
 
-Handler::e_status DirectoryListingHandler::handle(const Request &req,
-                                                  Response &res,
-                                                  const ServerConfig &srv,
-                                                  const Locations &loc)
+Handler::e_status DirectoryListingHandler::handle(const Request &req, Response &res, const ServerConfig &srv, const Locations &loc)
 {
-    const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                    : loc.getRoot();
+    const std::string &root = loc.getRoot().empty() ? srv.getRoot() : loc.getRoot();
     std::string dirPath;
     if (!resolvePath(root, req.path, dirPath) || !isDirectory(dirPath))
     {
-        buildError(res, 404);
+        buildError(res, 404, srv);
         return (DONE);
     }
     const std::vector<std::string> &methods = loc.getAllowedMethods();
@@ -33,10 +29,7 @@ Handler::e_status DirectoryListingHandler::handle(const Request &req,
     return (serve(res, dirPath, req.path, allowDelete));
 }
 
-Handler::e_status DirectoryListingHandler::serve(Response &res,
-                                                 const std::string &dirPath,
-                                                 const std::string &urlPath,
-                                                 bool allowDelete)
+Handler::e_status DirectoryListingHandler::serve(Response &res, const std::string &dirPath, const std::string &urlPath, bool allowDelete)
 {
     std::vector<std::string> entries = listEntries(dirPath);
     res.clear();
@@ -79,10 +72,7 @@ DirectoryListingHandler::listEntries(const std::string &dirPath) const
     return (entries);
 }
 
-std::string DirectoryListingHandler::buildHtml(const std::string &dirPath,
-                                               const std::string &urlPath,
-                                               const std::vector<std::string> &entries,
-                                               bool allowDelete) const
+std::string DirectoryListingHandler::buildHtml(const std::string &dirPath, const std::string &urlPath, const std::vector<std::string> &entries, bool allowDelete) const
 {
     std::ostringstream out;
     out << "<html>\r\n<head><title>Index of " << htmlEscape(urlPath)

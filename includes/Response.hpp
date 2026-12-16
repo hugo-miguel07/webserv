@@ -17,16 +17,10 @@ public:
     void        setStatus(int code, const std::string &reason);
     void        setHeader(const std::string &name, const std::string &value);
     void        setBody(const std::string &content);
-
     bool        hasLocation() const;
-
     void        clear();
-
-    static std::string getReasonPhrase(int code);
-
     void        setError(int code);
-
     void        setError(int code, const std::string &customBody);
-
-    void takeMessage(std::string &message);
+    void        takeMessage(std::string &message);
+    static      std::string getReasonPhrase(int code);
 };

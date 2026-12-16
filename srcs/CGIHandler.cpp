@@ -63,15 +63,12 @@ static bool parseCgiOutput(std::string &raw, Response &res)
     while (pos < head.size())
     {
         size_t eol = head.find('\n', pos);
-        std::string line = (eol == std::string::npos)
-                               ? head.substr(pos)
-                               : head.substr(pos, eol - pos);
+        std::string line = (eol == std::string::npos) ? head.substr(pos) : head.substr(pos, eol - pos);
         pos = (eol == std::string::npos) ? head.size() : eol + 1;
         if (!line.empty() && line[line.size() - 1] == '\r')
             line.erase(line.size() - 1);
         if (line.empty())
             continue;
-
         size_t colon = line.find(':');
         if (colon == std::string::npos)
             return (false);
@@ -82,13 +79,10 @@ static bool parseCgiOutput(std::string &raw, Response &res)
         if (lowerName == "status")
         {
             unsigned int code;
-            if (!parseDecimal(value.substr(0, value.find_first_not_of("0123456789")), 599, code)
-                || code < 100)
+            if (!parseDecimal(value.substr(0, value.find_first_not_of("0123456789")), 599, code) || code < 100)
                 return (false);
             size_t d = value.find_first_not_of("0123456789");
-            std::string reason = (d == std::string::npos)
-                                     ? std::string("")
-                                     : trimCopy(value.substr(d));
+            std::string reason = (d == std::string::npos) ? std::string("") : trimCopy(value.substr(d));
             res.setStatus(code, reason);
         }
         else if (lowerName == "content-type")
@@ -97,18 +91,11 @@ static bool parseCgiOutput(std::string &raw, Response &res)
             hasContentType = true;
         }
         else if (lowerName == "location")
-        {
             res.setHeader("Location", value);
-        }
-        else if (lowerName == "content-length"
-                 || lowerName == "transfer-encoding")
-        {
+        else if (lowerName == "content-length" || lowerName == "transfer-encoding")
             continue;
-        }
         else
-        {
             res.setHeader(name, value);
-        }
     }
 
     if (!hasContentType)
@@ -119,11 +106,7 @@ static bool parseCgiOutput(std::string &raw, Response &res)
 }
 
 
-CGIHandler::CGIHandler()
-    : _envStore(),
-      _pendingJob()
-{
-}
+CGIHandler::CGIHandler() : _envStore(), _pendingJob() {}
 
 CGIHandler::~CGIHandler()
 {
@@ -131,9 +114,7 @@ CGIHandler::~CGIHandler()
 }
 
 
-Handler::e_status CGIHandler::handle(const Request &req, Response &res,
-                                     const ServerConfig &srv,
-                                     const Locations &loc)
+Handler::e_status CGIHandler::handle(const Request &req, Response &res, const ServerConfig &srv, const Locations &loc)
 {
     static bool sigpipeIgnored = false;
     if (!sigpipeIgnored)
@@ -141,23 +122,21 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
         signal(SIGPIPE, SIG_IGN);
         sigpipeIgnored = true;
     }
-    if (_pendingJob.pid > 0 || _pendingJob.stdinFd >= 0
-        || _pendingJob.stdoutFd >= 0)
+    if (_pendingJob.pid > 0 || _pendingJob.stdinFd >= 0 || _pendingJob.stdoutFd >= 0)
         abort(_pendingJob);
 
     if (req.method != "GET" && req.method != "POST")
     {
-        buildError(res, 405);
+        buildError(res, 405, srv);
         res.setHeader("Allow", "GET, POST");
         return (DONE);
     }
 
-    const std::string &root = loc.getRoot().empty() ? srv.getRoot()
-                                                    : loc.getRoot();
+    const std::string &root = loc.getRoot().empty() ? srv.getRoot() : loc.getRoot();
     std::string scriptPath;
     if (!resolvePath(root, req.path, scriptPath))
     {
-        buildError(res, 403);
+        buildError(res, 403, srv);
         return (DONE);
     }
 
@@ -168,28 +147,28 @@ Handler::e_status CGIHandler::handle(const Request &req, Response &res,
     }
     if (!isScript(scriptPath, cgiExts))
     {
-        buildError(res, 400);
+        buildError(res, 400, srv);
         return (DONE);
     }
 
     const bool extensionRoute = !loc.getPath().empty() && loc.getPath()[0] == '.';
     if (!extensionRoute && !isFile(scriptPath))
     {
-        buildError(res, 404);
+        buildError(res, 404, srv);
         return (DONE);
     }
 
     const std::string interpreter = loc.getCgiPath();
     if (interpreter.empty())
     {
-        buildError(res, 500);
+        buildError(res, 500, srv);
         return (DONE);
     }
 
     const std::string scriptName = extensionRoute ? "" : req.path;
     if (!launch(scriptPath, interpreter, req, scriptName, _pendingJob))
     {
-        buildError(res, 500);
+        buildError(res, 500, srv);
         return (ERROR);
     }
 
@@ -214,9 +193,7 @@ bool CGIHandler::writeInput(CGIJob &job)
 
     const size_t remaining = job.requestBody.size() - job.bytesSent;
     const size_t count = remaining < 65536 ? remaining : 65536;
-    const ssize_t written = write(job.stdinFd,
-                                  job.requestBody.data() + job.bytesSent,
-                                  count);
+    const ssize_t written = write(job.stdinFd, job.requestBody.data() + job.bytesSent, count);
     if (written < 0)
         return (true);
     if (written == 0)
@@ -290,20 +267,18 @@ void CGIHandler::makeResponse(CGIJob &job, Response &res)
 {
     if (job.timedOut)
     {
-        buildError(res, 504);
+        buildError(res, 504, job.serverConfig);
         return;
     }
-    if (job.failed || job.outputTooLarge || !job.childReaped
-        || !WIFEXITED(job.waitStatus) || WEXITSTATUS(job.waitStatus) != 0
-        || job.output.empty())
+    if (job.failed || job.outputTooLarge || !job.childReaped || !WIFEXITED(job.waitStatus) || WEXITSTATUS(job.waitStatus) != 0 || job.output.empty())
     {
-        buildError(res, 502);
+        buildError(res, 502, job.serverConfig);
         return;
     }
 
     res.clear();
     if (!parseCgiOutput(job.output, res))
-        buildError(res, 502);
+        buildError(res, 502, job.serverConfig);
 }
 
 void CGIHandler::abort(CGIJob &job)
@@ -320,8 +295,7 @@ void CGIHandler::abort(CGIJob &job)
     closeEnd(job.stdoutFd);
 }
 
-bool CGIHandler::isScript(const std::string &filePath,
-                          const std::vector<std::string> &cgiExtensions) const
+bool CGIHandler::isScript(const std::string &filePath, const std::vector<std::string> &cgiExtensions) const
 {
     if (cgiExtensions.empty())
         return (true);
@@ -345,9 +319,7 @@ bool CGIHandler::isScript(const std::string &filePath,
 }
 
 
-char **CGIHandler::buildEnv(const std::string &interpreter,
-                            const std::string &scriptPath,
-                            const Request &req, const std::string &scriptName)
+char **CGIHandler::buildEnv(const std::string &interpreter, const std::string &scriptPath, const Request &req, const std::string &scriptName)
 {
     (void)interpreter;
 
@@ -377,15 +349,13 @@ char **CGIHandler::buildEnv(const std::string &interpreter,
          it != req.headers.end(); ++it)
     {
         const std::string name = toLowerCopy(it->first);
-        if (name == "content-length" || name == "content-type"
-            || name == "transfer-encoding")
+        if (name == "content-length" || name == "content-type" || name == "transfer-encoding")
             continue;
         std::string environmentName = "HTTP_";
         for (size_t i = 0; i < name.size(); ++i)
         {
             const unsigned char character = static_cast<unsigned char>(name[i]);
-            environmentName += character == '-' ? '_'
-                : static_cast<char>(std::toupper(character));
+            environmentName += character == '-' ? '_' : static_cast<char>(std::toupper(character));
         }
         _envStore.push_back(environmentName + "=" + it->second);
     }
@@ -415,9 +385,7 @@ static bool absolutePath(const std::string &path, std::string &resolvedPath)
         std::string base = pwd ? pwd : "";
         struct stat here;
         struct stat dir;
-        if (base.empty() || base[0] != '/' || stat(".", &here) != 0
-            || stat(base.c_str(), &dir) != 0 || here.st_dev != dir.st_dev
-            || here.st_ino != dir.st_ino)
+        if (base.empty() || base[0] != '/' || stat(".", &here) != 0 || stat(base.c_str(), &dir) != 0 || here.st_dev != dir.st_dev || here.st_ino != dir.st_ino)
         {
             std::ifstream info("/proc/self/stat");
             int pid;
@@ -443,13 +411,10 @@ static std::string directoryName(const std::string &path)
 static bool setNonBlocking(int fd)
 {
     const int flags = fcntl(fd, F_GETFL, 0);
-    return (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0
-            && fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0);
+    return (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0);
 }
 
-bool CGIHandler::launch(const std::string &scriptPath,
-                        const std::string &interpreter, const Request &req,
-                        const std::string &scriptName, CGIJob &job)
+bool CGIHandler::launch(const std::string &scriptPath, const std::string &interpreter, const Request &req, const std::string &scriptName, CGIJob &job)
 {
     std::string absoluteScript;
     std::string absoluteInterpreter;
@@ -491,8 +456,7 @@ bool CGIHandler::launch(const std::string &scriptPath,
 
     if (pid == 0)
     {
-        if (dup2(inputPipe[0], STDIN_FILENO) == -1
-            || dup2(outputPipe[1], STDOUT_FILENO) == -1)
+        if (dup2(inputPipe[0], STDIN_FILENO) == -1 || dup2(outputPipe[1], STDOUT_FILENO) == -1)
         {
             freeEnv(envp);
             throw ChildFailure();

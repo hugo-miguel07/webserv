@@ -9,7 +9,4 @@ public:
     int fd;
     int port;
     std::vector<ServerConfig> configs;
-
-    Listener();
-    ~Listener();
 };

@@ -1,4 +1,4 @@
-*This project has been created as part of the 42 curriculum by htavares, antabord, klino-an*
+*This project has been created as part of the 42 curriculum by htavares, antabord, klino-an.*
 
 # webserv
 

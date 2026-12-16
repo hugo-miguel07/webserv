@@ -5,12 +5,8 @@ RedirectHandler::RedirectHandler() {}
 
 RedirectHandler::~RedirectHandler() {}
 
-Handler::e_status RedirectHandler::handle(const Request &req, Response &res,
-                                          const ServerConfig &srv,
-                                          const Locations &loc)
+Handler::e_status RedirectHandler::handle(const Request &req, Response &res, const ServerConfig &srv, const Locations &loc)
 {
-    (void)srv;
-
     const std::map<int, std::string> &returnMap = loc.getReturn();
     int code = 0;
     std::string target;
@@ -24,7 +20,7 @@ Handler::e_status RedirectHandler::handle(const Request &req, Response &res,
 
     if (target.empty() || code == 0)
     {
-        buildError(res, 500);
+        buildError(res, 500, srv);
         return (DONE);
     }
 
@@ -43,7 +39,7 @@ Handler::e_status RedirectHandler::handle(const Request &req, Response &res,
 
     if (code < 300 || code > 399)
     {
-        buildError(res, 500);
+        buildError(res, 500, srv);
         return (DONE);
     }
 
@@ -66,8 +62,7 @@ Handler::e_status RedirectHandler::handle(const Request &req, Response &res,
     return (DONE);
 }
 
-std::string RedirectHandler::buildTarget(const Request &req,
-                                         const std::string &redirectConfig) const
+std::string RedirectHandler::buildTarget(const Request &req, const std::string &redirectConfig) const
 {
     static const std::string schemeSep = "://";
 

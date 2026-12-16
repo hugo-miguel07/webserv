@@ -26,14 +26,13 @@ public:
     std::vector<Locations>      getLocations() const;
     Locations                   findLocation(const std::string& path, const std::string& method) const;
     void                        addLocation(const Locations& location);
-
-    void setPort(const int& port);
-    void setBodySize(const size_t& bodySize);
-    void setRoot(const std::string& root);
-    void setHost(const std::string& host);
-    void setIndex(const std::string& index);
-    void setServerName(const std::string& name);
-    void setLocations();
-    void setErrorPages(const int& key, const std::string& value);
+    void                        setPort(const int& port);
+    void                        setBodySize(const size_t& bodySize);
+    void                        setRoot(const std::string& root);
+    void                        setHost(const std::string& host);
+    void                        setIndex(const std::string& index);
+    void                        setServerName(const std::string& name);
+    void                        setLocations();
+    void                        setErrorPages(const int& key, const std::string& value);
 
 };

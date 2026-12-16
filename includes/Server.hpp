@@ -39,8 +39,7 @@ public:
 private:
     Listener* FindListener(int port);
     bool isServerFd(int fd);
-    Locations findLocation(const ServerConfig &config, const std::string &path,
-                           const std::string &method) const;
+    Locations findLocation(const ServerConfig &config, const std::string &path, const std::string &method) const;
     void handleRead(Client &client);
     void handleWrite(Client &client);
     void removeClients();

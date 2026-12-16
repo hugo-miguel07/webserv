@@ -87,21 +87,17 @@ Locations ServerConfig::findLocation(const std::string& path, const std::string&
             continue;
         if (pattern[0] == '.')
         {
-
             if (method == "POST" && path.size() >= pattern.size()
                 && path.compare(path.size() - pattern.size(), pattern.size(), pattern) == 0
-                && (extension_match == _locations.size()
-                    || pattern.size() > _locations[extension_match].getPath().size()))
+                && (extension_match == _locations.size() || pattern.size() > _locations[extension_match].getPath().size()))
                 extension_match = i;
             continue;
         }
         if (path.compare(0, pattern.size(), pattern) != 0)
             continue;
-        if (path.size() != pattern.size() && pattern[pattern.size() - 1] != '/'
-            && path[pattern.size()] != '/')
+        if (path.size() != pattern.size() && pattern[pattern.size() - 1] != '/' && path[pattern.size()] != '/')
             continue;
-        if (prefix_match == _locations.size()
-            || pattern.size() > _locations[prefix_match].getPath().size())
+        if (prefix_match == _locations.size() || pattern.size() > _locations[prefix_match].getPath().size())
             prefix_match = i;
     }
     if (extension_match != _locations.size())

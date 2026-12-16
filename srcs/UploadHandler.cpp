@@ -6,29 +6,27 @@ UploadHandler::UploadHandler() {}
 
 UploadHandler::~UploadHandler() {}
 
-Handler::e_status UploadHandler::handle(const Request &req, Response &res,
-                                        const ServerConfig &srv,
-                                        const Locations &loc)
+Handler::e_status UploadHandler::handle(const Request &req, Response &res, const ServerConfig &srv, const Locations &loc)
 {
     if (!isMethodAllowed(req, loc))
-        return (notAllowed(res, loc));
+        return (notAllowed(res, loc, srv));
     if (req.method != "POST")
     {
-        buildError(res, 405);
+        buildError(res, 405, srv);
         res.setHeader("Allow", "POST");
         return (DONE);
     }
 
     if (isBodyTooLarge(req, srv))
     {
-        buildError(res, 413);
+        buildError(res, 413, srv);
         return (DONE);
     }
 
     std::string store = loc.getUploadStore();
     if (store.empty())
     {
-        buildError(res, 500);
+        buildError(res, 500, srv);
         return (DONE);
     }
     while (store.size() > 1 && store[store.size() - 1] == '/')
@@ -40,7 +38,7 @@ Handler::e_status UploadHandler::handle(const Request &req, Response &res,
         std::vector<FilePart> parts;
         if (!parseMultipart(req.body, boundary, parts) || parts.empty())
         {
-            buildError(res, 400);
+            buildError(res, 400, srv);
             return (DONE);
         }
 
@@ -50,12 +48,12 @@ Handler::e_status UploadHandler::handle(const Request &req, Response &res,
             std::string name = sanitizeFilename(parts[i].filename);
             if (name.empty())
             {
-                buildError(res, 400);
+                buildError(res, 400, srv);
                 return (DONE);
             }
             if (!saveFile(store, name, parts[i].content))
             {
-                buildError(res, 500);
+                buildError(res, 500, srv);
                 return (DONE);
             }
             if (i > 0)
@@ -74,12 +72,12 @@ Handler::e_status UploadHandler::handle(const Request &req, Response &res,
     std::string name = sanitizeFilename(extractFilename(req));
     if (name.empty())
     {
-        buildError(res, 400);
+        buildError(res, 400, srv);
         return (DONE);
     }
     if (!saveFile(store, name, req.body))
     {
-        buildError(res, 500);
+        buildError(res, 500, srv);
         return (DONE);
     }
 
@@ -91,8 +89,7 @@ Handler::e_status UploadHandler::handle(const Request &req, Response &res,
     return (DONE);
 }
 
-bool UploadHandler::isBodyTooLarge(const Request &req,
-                                   const ServerConfig &srv) const
+bool UploadHandler::isBodyTooLarge(const Request &req, const ServerConfig &srv) const
 {
     if (srv.getBodySize() <= 0)
         return true;
@@ -110,9 +107,7 @@ std::string UploadHandler::extractFilename(const Request &req) const
     return (path.substr(slash + 1));
 }
 
-bool UploadHandler::saveFile(const std::string &storeDir,
-                             const std::string &filename,
-                             const std::string &body) const
+bool UploadHandler::saveFile(const std::string &storeDir, const std::string &filename, const std::string &body) const
 {
     std::string dir = storeDir;
     while (dir.size() > 1 && dir[dir.size() - 1] == '/')
@@ -158,8 +153,7 @@ std::string UploadHandler::getBoundary(const Request &req) const
     return (token.substr(b, e - b + 1));
 }
 
-std::string
-UploadHandler::extractDispositionFilename(const std::string &partHeaders) const
+std::string UploadHandler::extractDispositionFilename(const std::string &partHeaders) const
 {
     std::string lower;
     lower.reserve(partHeaders.size());
@@ -188,9 +182,7 @@ UploadHandler::extractDispositionFilename(const std::string &partHeaders) const
     return (partHeaders.substr(fn, end - fn));
 }
 
-bool UploadHandler::parseMultipart(const std::string &body,
-                                   const std::string &boundary,
-                                   std::vector<FilePart> &out) const
+bool UploadHandler::parseMultipart(const std::string &body, const std::string &boundary, std::vector<FilePart> &out) const
 {
     const std::string dash = "--";
     const std::string delim = dash + boundary;
@@ -244,9 +236,7 @@ std::string UploadHandler::sanitizeFilename(const std::string &raw) const
     while (seg < raw.size())
     {
         size_t next = raw.find_first_of("/\\", seg);
-        std::string token = (next == std::string::npos)
-                                ? raw.substr(seg)
-                                : raw.substr(seg, next - seg);
+        std::string token = (next == std::string::npos) ? raw.substr(seg) : raw.substr(seg, next - seg);
         if (token == "." || token == "..")
             return ("");
         if (next == std::string::npos)
@@ -255,8 +245,7 @@ std::string UploadHandler::sanitizeFilename(const std::string &raw) const
     }
 
     size_t start = raw.find_last_of("/\\");
-    std::string name = (start == std::string::npos) ? raw
-                                                    : raw.substr(start + 1);
+    std::string name = (start == std::string::npos) ? raw : raw.substr(start + 1);
     if (name.empty() || name == "." || name == "..")
         return ("");
 

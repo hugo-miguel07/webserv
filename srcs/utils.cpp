@@ -6,8 +6,7 @@
 #include <unistd.h>
 #include <stdexcept>
 
-bool parseDecimal(const std::string &text, unsigned int maximum,
-                  unsigned int &value)
+bool parseDecimal(const std::string &text, unsigned int maximum, unsigned int &value)
 {
     if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
         return false;

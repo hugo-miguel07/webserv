@@ -27,8 +27,7 @@ bool Server::init()
         int server_fd = socket(AF_INET, SOCK_STREAM, 0);
         if (server_fd == -1)
             throw(std::runtime_error("Error on socket()"));
-        if (fcntl(server_fd, F_SETFL, O_NONBLOCK) == -1
-        || fcntl(server_fd, F_SETFD, FD_CLOEXEC) == -1)
+        if (fcntl(server_fd, F_SETFL, O_NONBLOCK) == -1)
         {
             close(server_fd);
             throw(std::runtime_error("Error on fnctl()"));
@@ -72,8 +71,7 @@ bool Server::isServerFd(int fd)
     return false;
 }
 
-Locations Server::findLocation(const ServerConfig &config, const std::string &path,
-                                const std::string &method) const
+Locations Server::findLocation(const ServerConfig &config, const std::string &path, const std::string &method) const
 {
     return config.findLocation(path, method);
 }
@@ -576,6 +574,7 @@ void Server::handleRead(Client &client)
         {
             CGIJob &job = _cgiJobs[client.getFd()];
             cgi_handler.takeJob(job);
+            job.serverConfig = server_config;
             job.requestBody.swap(request.body);
             registerCgiJob(client.getFd(), job);
             cgi_started = true;
@@ -586,8 +585,7 @@ void Server::handleRead(Client &client)
             const bool response_has_error = response.statusCode >= 400;
             if (!handler_finished && !response_has_error)
             {
-                response.clear();
-                response.setError(500);
+                Handler::buildErrorResponse(response, 500, server_config);
             }
         }
     }
@@ -598,8 +596,7 @@ void Server::handleRead(Client &client)
     }
     catch (int status_code)
     {
-        response.clear();
-        response.setError(status_code);
+        Handler::buildErrorResponse(response, status_code, request.getServerConfig());
 
         if (status_code == 405)
         {
@@ -629,7 +626,7 @@ void Server::handleRead(Client &client)
         {
             status_code = 500;
         }
-        response.setError(status_code);
+        Handler::buildErrorResponse(response, status_code, request.getServerConfig());
     }
 
     if (cgi_started)
